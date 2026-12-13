@@ -1,4 +1,4 @@
-# Task Delegation Skill
+# Delegation Skill
 
 **An open-source skill for agents that need to formally delegate work to humans (or specialized agents), especially for reading and interpreting tweets and other high-nuance tasks.**
 
