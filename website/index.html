@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Task Delegation Skill — Human-in-the-Loop for AI Agents</title>
+  <meta name="description" content="An open-source skill that lets AI agents formally delegate high-nuance tasks (especially tweet reading and cultural context) to humans, codify the results, and improve over time." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              400: '#a78bfa',
+              500: '#8b5cf6',
+              600: '#7c3aed',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    .gradient-text {
+      background: linear-gradient(135deg, #a78bfa 0%, #38bdf8 45%, #34d399 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .card {
+      background: rgba(24, 24, 27, 0.7);
+      border: 1px solid rgba(63, 63, 70, 0.6);
+      backdrop-filter: blur(12px);
+    }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 antialiased min-h-screen">
+
+  <!-- Nav -->
+  <nav class="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div class="font-semibold tracking-tight">Task Delegation Skill</div>
+      <div class="flex items-center gap-6 text-sm">
+        <a href="#how-it-works" class="text-zinc-400 hover:text-white transition">How it works</a>
+        <a href="#install" class="text-zinc-400 hover:text-white transition">Install</a>
+        <a href="https://github.com/mike-boodoo/task-delegation-skill" target="_blank" class="bg-white text-zinc-900 px-4 py-1.5 rounded-full font-medium hover:bg-zinc-200 transition">
+          GitHub →
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <header class="max-w-5xl mx-auto px-6 pt-20 pb-16 text-center">
+    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 text-sm mb-8">
+      <span class="w-2 h-2 rounded-full bg-violet-400 animate-pulse"></span>
+      Open Source · Agent Skill
+    </div>
+    <h1 class="text-5xl sm:text-6xl font-bold tracking-tight mb-6 leading-[1.1]">
+      Agents that know when<br/>
+      <span class="gradient-text">to ask for help</span>
+    </h1>
+    <p class="text-xl text-zinc-400 max-w-2xl mx-auto mb-10 leading-relaxed">
+      A skill that teaches AI agents to formally delegate high-nuance work — especially reading tweets and cultural context — to humans, then codify the results and learn from every episode.
+    </p>
+    <div class="flex flex-col sm:flex-row gap-4 justify-center">
+      <a href="https://github.com/mike-boodoo/task-delegation-skill" target="_blank" class="bg-white text-zinc-900 px-8 py-3.5 rounded-xl font-semibold hover:bg-zinc-200 transition">
+        View on GitHub
+      </a>
+      <a href="#install" class="border border-zinc-700 px-8 py-3.5 rounded-xl font-semibold hover:bg-zinc-900 transition">
+        Installation
+      </a>
+    </div>
+  </header>
+
+  <!-- Problem -->
+  <section class="max-w-5xl mx-auto px-6 py-16">
+    <div class="grid md:grid-cols-2 gap-8">
+      <div class="card rounded-2xl p-8">
+        <div class="text-violet-400 text-sm font-medium mb-3">The Problem</div>
+        <h2 class="text-2xl font-semibold mb-4">Models still miss the point</h2>
+        <p class="text-zinc-400 leading-relaxed">
+          Sarcasm, irony, rapidly shifting cultural context, and high-stakes social media interpretation remain hard. Agents often guess or hallucinate when they should simply ask for another set of eyes.
+        </p>
+      </div>
+      <div class="card rounded-2xl p-8">
+        <div class="text-emerald-400 text-sm font-medium mb-3">The Approach</div>
+        <h2 class="text-2xl font-semibold mb-4">Formal, structured delegation</h2>
+        <p class="text-zinc-400 leading-relaxed">
+          Instead of vague “can you check this?”, the agent produces a clean hand-off packet. The human replies in a structured format. The result is codified and becomes training data.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section id="how-it-works" class="max-w-5xl mx-auto px-6 py-16">
+    <h2 class="text-3xl font-bold text-center mb-12">How it works</h2>
+    <div class="space-y-6">
+      <div class="card rounded-2xl p-6 flex gap-6 items-start">
+        <div class="w-10 h-10 rounded-full bg-violet-500/20 flex items-center justify-center text-violet-300 font-bold shrink-0">1</div>
+        <div>
+          <h3 class="font-semibold text-lg mb-1">Detect the need</h3>
+          <p class="text-zinc-400">The agent recognizes low confidence, sarcasm risk, or the need for live cultural reading — especially on tweets and threads.</p>
+        </div>
+      </div>
+      <div class="card rounded-2xl p-6 flex gap-6 items-start">
+        <div class="w-10 h-10 rounded-full bg-sky-500/20 flex items-center justify-center text-sky-300 font-bold shrink-0">2</div>
+        <div>
+          <h3 class="font-semibold text-lg mb-1">Emit a clean hand-off packet</h3>
+          <p class="text-zinc-400">Parent goal, exact targets, requested output shape, and preferred response format. No more vague requests.</p>
+        </div>
+      </div>
+      <div class="card rounded-2xl p-6 flex gap-6 items-start">
+        <div class="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-300 font-bold shrink-0">3</div>
+        <div>
+          <h3 class="font-semibold text-lg mb-1">Human responds → agent codifies</h3>
+          <p class="text-zinc-400">The structured reply is validated, injected into the agent’s context, and the original task continues with grounded information.</p>
+        </div>
+      </div>
+      <div class="card rounded-2xl p-6 flex gap-6 items-start">
+        <div class="w-10 h-10 rounded-full bg-amber-500/20 flex items-center justify-center text-amber-300 font-bold shrink-0">4</div>
+        <div>
+          <h3 class="font-semibold text-lg mb-1">Log the episode for training</h3>
+          <p class="text-zinc-400">Every successful delegation becomes structured data that can improve future delegation decisions and specialist models.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Install -->
+  <section id="install" class="max-w-5xl mx-auto px-6 py-16">
+    <div class="card rounded-3xl p-10 text-center">
+      <h2 class="text-3xl font-bold mb-4">Install in under a minute</h2>
+      <p class="text-zinc-400 mb-8 max-w-xl mx-auto">
+        Designed for Grok and compatible agent systems that support the skills format.
+      </p>
+      <div class="bg-zinc-900 rounded-xl p-6 text-left font-mono text-sm overflow-x-auto mb-8">
+        <div class="text-zinc-500 mb-2"># Clone the skill</div>
+        <div class="text-emerald-400">git clone https://github.com/mike-boodoo/task-delegation-skill.git</div>
+        <div class="mt-4 text-zinc-500"># Copy into your skills directory</div>
+        <div class="text-emerald-400">cp -r task-delegation-skill/skill ~/.grok/skills/task-delegation</div>
+      </div>
+      <a href="https://github.com/mike-boodoo/task-delegation-skill" target="_blank" class="inline-flex items-center gap-2 bg-white text-zinc-900 px-6 py-3 rounded-xl font-semibold hover:bg-zinc-200 transition">
+        Full documentation on GitHub
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+      </a>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="border-t border-zinc-800 mt-20">
+    <div class="max-w-5xl mx-auto px-6 py-10 flex flex-col sm:flex-row justify-between items-center gap-4 text-sm text-zinc-500">
+      <div>Task Delegation Skill · MIT License</div>
+      <div class="flex gap-6">
+        <a href="https://github.com/mike-boodoo/task-delegation-skill" class="hover:text-white transition">GitHub</a>
+        <a href="https://github.com/mike-boodoo/task-delegation-skill/blob/main/LICENSE" class="hover:text-white transition">License</a>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>
