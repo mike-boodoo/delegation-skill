@@ -1,9 +1,9 @@
 ---
-name: task-delegation
+name: delegation
 description: Use when an agent needs a human or specialized agent to perform a sub-task it cannot reliably do itself — especially reading and interpreting tweets, checking live cultural context, making nuanced judgment calls, or any task that benefits from human eyes. Triggers on phrases like delegate, need human to read, get someone to check these tweets, human-in-the-loop, or when confidence is low on interpretation of social media or current events.
 ---
 
-# Task Delegation
+# Delegation
 
 Formally delegate sub-tasks that benefit from human judgment or specialized reading (especially tweets and live cultural context). Codify the results and close the loop so both the current agent run and future training data improve.
 
