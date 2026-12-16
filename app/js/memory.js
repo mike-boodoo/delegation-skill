@@ -145,7 +145,10 @@ export function recommend(profile) {
   };
 
   const niche = [
-    ...(profile?.aiTasks || []).map((x, i) => ({ ...x, id: `ai-${i}`, kind: 'niche', cat: 'personal', ai: true })),
+    ...(profile?.aiTasks || []).map((x, i) => ({
+      ...x, id: `ai-${i}`, kind: 'niche', ai: true,
+      cat: TOPICS.find((t) => t.id === x.tags?.[0])?.cat || 'personal',
+    })),
     ...nicheTasksFor([...weights.keys()]),
   ].map((task) => ({ ...task, score: 2 + (weights.get(task.tags?.[0])?.weight || 0.5) }));
 

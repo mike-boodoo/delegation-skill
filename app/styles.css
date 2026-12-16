@@ -225,6 +225,12 @@ select { padding: .45rem .7rem; border-radius: 10px; border: 1px solid var(--lin
 .pick { display: flex; align-items: center; gap: .6rem; color: var(--text); font-size: .95rem; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .pick input { width: auto; }
 
+.cat-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: -.25rem 0 1rem; }
+.cat-chip { background: #18181b; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: .3rem .75rem; font: inherit; font-size: .82rem; cursor: pointer; }
+.cat-chip span { opacity: .6; margin-left: .2rem; }
+.cat-chip:hover { color: var(--text); }
+.cat-chip.active { background: var(--violet); border-color: var(--violet); color: white; }
+
 /* Modal */
 .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .6); display: grid; place-items: center; padding: 1rem; }
 .modal-card {

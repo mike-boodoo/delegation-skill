@@ -23,11 +23,18 @@ A searchable list of tasks worth delegating, filterable by kind, category and le
 model, so completion is checked against it. Voice requests that match a known task, such as "make a to-do app",
 pick up its done criteria automatically.
 
-| Kind | What it is | Source |
+Tasks span 21 fields: design, writing, video/audio/photo, marketing, sales & support, research,
+spreadsheets, finance, admin, hiring & HR, legal drafts, teaching, career, e-commerce, events & travel,
+home, health & fitness, translation, community & nonprofit, no-code AI, and coding (one category among them,
+about a fifth of the list).
+
+| Kind | What it is | Examples |
 |---|---|---|
-| **Known** | Classic, well-defined builds: to-do app, calculator, weather app, kanban, Snake… | `app/js/catalog.js` |
-| **General** | Common work across frontend, backend, QA, DevOps, data, automation, AI, design, writing, research, productivity, teaching and marketing | `app/js/catalog.js` |
-| **For you** | Niche tasks for the signed-in person, from their imported chatbot memory | topic rules in `catalog.js`, plus optional Claude suggestions (`api/recommend.js`) |
+| **Known** | The standard deliverable of a field | résumé, press release, monthly budget, SWOT, job description, seating chart, lesson plan, to-do app |
+| **General** | Common work in a field | retouch photos, categorize transactions, set up email filters, compare venues, write test cases for an AI workflow |
+| **For you** | Niche tasks from the person's imported chatbot memory | 35 interest areas (Etsy selling, hiring, marathon training, weddings…), plus optional Claude suggestions (`api/recommend.js`) |
+
+All tasks live in `app/js/catalog.js`.
 
 **Importing memory:** upload `conversations.json` from a ChatGPT or Claude data export, or paste saved memories
 or a chatbot's answer to "tell me everything you know about me". Parsing runs in the browser (`app/js/memory.js`).
@@ -36,7 +43,7 @@ Only the detected interests, with mention counts, are kept in localStorage, plus
 interests or forget everything. "Get more specific ideas from Claude" sends only that profile, and the UI shows the
 exact JSON first.
 
-To add tasks, append to `CATALOG` (general and known tasks) or to a topic's `niche` list in `TOPICS`.
+To add tasks, append to `CATALOG` (set `cat` to a key of `CATEGORIES`), or add to a topic's `niche` list in `TOPICS`.
 
 ## How the screen is read
 

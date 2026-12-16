@@ -30,12 +30,9 @@ export function setupIdeas(ctx) {
     .catch(() => {});
 
   // ---------------------------------------------------------------- filters
-  $('#ideas-cat').innerHTML = `<option value="all">All categories</option>${Object.entries(CATEGORIES)
-    .map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}`;
   $('#ideas-level').innerHTML = `<option value="all">All levels</option>${Object.entries(LEVELS)
     .map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}`;
   $('#ideas-q').oninput = (e) => { ui.q = e.target.value.trim().toLowerCase(); renderGrid(); };
-  $('#ideas-cat').onchange = (e) => { ui.cat = e.target.value; renderGrid(); };
   $('#ideas-level').onchange = (e) => { ui.level = e.target.value; renderGrid(); };
   $$('[data-kind]').forEach((b) => (b.onclick = () => {
     ui.kind = b.dataset.kind;
@@ -191,16 +188,43 @@ export function setupIdeas(ctx) {
   // ------------------------------------------------------------------ grid
   function renderGrid() {
     const all = recommend(profile);
-    const matches = (x) => {
+    const passes = (x, ignoreCat) => {
       if (ui.kind === 'niche' && !(x.kind === 'niche' || x.score > 0)) return false;
       if (ui.kind === 'known' && x.kind !== 'known') return false;
       if (ui.kind === 'general' && x.kind !== 'general') return false;
-      if (ui.cat !== 'all' && x.cat !== ui.cat) return false;
+      if (!ignoreCat && ui.cat !== 'all' && x.cat !== ui.cat) return false;
       if (ui.level !== 'all' && String(x.level) !== ui.level) return false;
-      if (ui.q && !`${x.title} ${x.done} ${(x.learn || []).join(' ')} ${CATEGORIES[x.cat] || ''}`.toLowerCase().includes(ui.q)) return false;
+      if (ui.q && !`${x.title} ${x.done} ${(x.learn || []).join(' ')} ${CATEGORIES[x.cat] || ''} ${x.sub || ''}`.toLowerCase().includes(ui.q)) return false;
       return true;
     };
-    const list = all.filter(matches).sort((a, b) => b.score - a.score);
+
+    // Category chips, with counts under the other filters.
+    const counts = {};
+    let total = 0;
+    for (const x of all) {
+      if (!passes(x, true)) continue;
+      counts[x.cat] = (counts[x.cat] || 0) + 1;
+      total++;
+    }
+    if (ui.cat !== 'all' && !counts[ui.cat]) ui.cat = 'all';
+    $('#ideas-cats').innerHTML = [
+      `<button class="cat-chip ${ui.cat === 'all' ? 'active' : ''}" data-cat="all">All categories <span>${total}</span></button>`,
+      ...Object.entries(CATEGORIES).filter(([k]) => counts[k]).map(([k, v]) =>
+        `<button class="cat-chip ${ui.cat === k ? 'active' : ''}" data-cat="${k}">${esc(v)} <span>${counts[k]}</span></button>`),
+    ].join('');
+    $$('[data-cat]').forEach((b) => (b.onclick = () => { ui.cat = b.dataset.cat; renderGrid(); }));
+
+    // Best matches first; among equals, alternate categories so no single field dominates.
+    const catOrder = Object.keys(CATEGORIES);
+    const seen = {};
+    const list = all.filter((x) => passes(x))
+      .map((x) => {
+        seen[x.cat] = (seen[x.cat] || 0) + 1;
+        return { x, rank: seen[x.cat] };
+      })
+      .sort((a, b) => b.x.score - a.x.score || a.rank - b.rank || catOrder.indexOf(a.x.cat) - catOrder.indexOf(b.x.cat))
+      .map((r) => r.x);
+
     $('#ideas-count').textContent = `${list.length} task${list.length === 1 ? '' : 's'}`;
     if (!list.length) {
       $('#ideas-grid').innerHTML = `<p class="muted">${ui.kind === 'niche' && !profile
@@ -212,7 +236,7 @@ export function setupIdeas(ctx) {
       <article class="card idea kind-${x.kind}">
         <div class="idea-meta small">
           <span class="badge-kind">${x.ai ? 'For you · Claude' : KIND_LABEL[x.kind]}</span>
-          <span class="muted">${esc(CATEGORIES[x.cat] || '')}</span>
+          <span class="muted">${esc(CATEGORIES[x.cat] || '')}${x.sub ? ` · ${esc(x.sub)}` : ''}</span>
         </div>
         <h3>${esc(x.title)}</h3>
         ${x.why ? `<div class="why small">${esc(x.why)}</div>` : ''}
