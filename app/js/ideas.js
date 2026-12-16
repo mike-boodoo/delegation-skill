@@ -198,21 +198,19 @@ export function setupIdeas(ctx) {
       return true;
     };
 
-    // Category chips, with counts under the other filters.
+    // Category counts (under the other filters) feed the category picker modal.
     const counts = {};
+    const examples = {};
     let total = 0;
     for (const x of all) {
       if (!passes(x, true)) continue;
       counts[x.cat] = (counts[x.cat] || 0) + 1;
+      (examples[x.cat] ||= []).push(x.title);
       total++;
     }
     if (ui.cat !== 'all' && !counts[ui.cat]) ui.cat = 'all';
-    $('#ideas-cats').innerHTML = [
-      `<button class="cat-chip ${ui.cat === 'all' ? 'active' : ''}" data-cat="all">All categories <span>${total}</span></button>`,
-      ...Object.entries(CATEGORIES).filter(([k]) => counts[k]).map(([k, v]) =>
-        `<button class="cat-chip ${ui.cat === k ? 'active' : ''}" data-cat="${k}">${esc(v)} <span>${counts[k]}</span></button>`),
-    ].join('');
-    $$('[data-cat]').forEach((b) => (b.onclick = () => { ui.cat = b.dataset.cat; renderGrid(); }));
+    lastCounts = { counts, examples, total };
+    renderCategoryButton();
 
     // Best matches first; among equals, alternate categories so no single field dominates.
     const catOrder = Object.keys(CATEGORIES);
@@ -249,6 +247,48 @@ export function setupIdeas(ctx) {
       </article>`).join('');
     $$('[data-idea]').forEach((b) => (b.onclick = () => openDelegate(list[+b.dataset.idea])));
   }
+
+  // ------------------------------------------------------- category picker
+  let lastCounts = { counts: {}, examples: {}, total: 0 };
+
+  function renderCategoryButton() {
+    const picked = ui.cat !== 'all';
+    $('#ideas-cat-btn').innerHTML = picked
+      ? `<span class="muted">Category:</span> ${esc(CATEGORIES[ui.cat])}`
+      : `Categories <span class="muted">${Object.keys(lastCounts.counts).length}</span>`;
+    $('#ideas-cat-btn').classList.toggle('picked', picked);
+    $('#ideas-cat-clear').hidden = !picked;
+  }
+
+  function openCategories() {
+    const { counts, examples, total } = lastCounts;
+    const tiles = Object.entries(CATEGORIES).filter(([k]) => counts[k]).map(([k, v]) => `
+      <button class="cat-tile ${ui.cat === k ? 'active' : ''}" data-pick="${k}">
+        <span class="cat-tile-head"><strong>${esc(v)}</strong><span class="muted small">${counts[k]}</span></span>
+        <span class="muted small">${esc(examples[k].slice(0, 2).join(' · '))}</span>
+      </button>`).join('');
+    ctx.openModal(`
+      <h2>Browse by category</h2>
+      <p class="muted small">Coding is one field among many. Pick one to filter the list.</p>
+      <div class="cat-grid">
+        <button class="cat-tile ${ui.cat === 'all' ? 'active' : ''}" data-pick="all">
+          <span class="cat-tile-head"><strong>All categories</strong><span class="muted small">${total}</span></span>
+          <span class="muted small">Everything, mixed across fields</span>
+        </button>
+        ${tiles}
+      </div>`);
+    $$('[data-pick]').forEach((b) => (b.onclick = () => {
+      ui.cat = b.dataset.pick;
+      ctx.closeModal();
+      renderGrid();
+    }));
+  }
+
+  $('#ideas-cat-btn').onclick = openCategories;
+  $('#ideas-cat-clear').onclick = () => {
+    ui.cat = 'all';
+    renderGrid();
+  };
 
   // -------------------------------------------------------------- delegate
   function openDelegate(task) {

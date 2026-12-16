@@ -98,7 +98,7 @@
         <div class="view-title">
           <h2>Recommended tasks to delegate</h2>
           <p class="muted small">Every task ends in something visible on screen, so the screen-reading model can confirm it’s done.
-            Pick a field below: design, writing, finance, hiring, events, teaching, coding and more.
+            Use <strong>Categories</strong> to pick a field: design, writing, finance, hiring, events, teaching, coding and more.
             <strong>Known</strong> tasks are each field’s standard deliverables (a résumé, a budget, a press release, a to-do app),
             <strong>General</strong> ones are common work, and <strong>For you</strong> tasks come from your chatbot memory.</p>
         </div>
@@ -110,11 +110,14 @@
             <button data-kind="known">Known</button>
             <button data-kind="general">General</button>
           </div>
+          <span class="cat-pick">
+            <button type="button" id="ideas-cat-btn" class="btn btn-sm cat-btn" aria-haspopup="dialog">Categories</button>
+            <button type="button" id="ideas-cat-clear" class="cat-clear" aria-label="Show all categories" hidden>×</button>
+          </span>
           <input id="ideas-q" type="search" placeholder="Search tasks, skills…" />
           <select id="ideas-level" aria-label="Level"></select>
           <span id="ideas-count" class="muted small"></span>
         </div>
-        <div id="ideas-cats" class="cat-chips" role="group" aria-label="Category"></div>
         <div id="ideas-grid" class="ideas-grid"></div>
       </section>
 
