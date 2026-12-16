@@ -1,0 +1,9 @@
+{
+  "name": "delegation-skill-site",
+  "private": true,
+  "type": "module",
+  "description": "Landing page, voice delegation app (app/) and screen-reading judge function (api/judge.js).",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0"
+  }
+}
