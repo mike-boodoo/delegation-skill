@@ -5,15 +5,28 @@
 // grab a frame, skip it if nothing changed, and ask the judge what is going on.
 // The task is marked complete only after the judge says "done" on consecutive
 // frames with enough confidence, so one optimistic glance is not enough.
+//
+// Completion rules (every checklist item must be met in each counted verdict):
+//   - confidence >= 0.7 on two verdicts in a row, or >= 0.92 once     -> complete
+//   - 0.5 <= confidence < 0.7 on three verdicts in a row             -> complete, flagged
+//     low_confidence so the delegator's review is the deciding label (the "route to a human" path)
+//
+// Also measured: active time (seconds the screen was shared and sampled) and a
+// trace of verdicts with timestamps, which feed velocity and the judge's training data.
 
 const SAMPLE_W = 32;
 const SAMPLE_H = 18;
 
 export class ScreenWatcher {
-  constructor({ judge, task, doneWhen, intervalMs = 8000, onFrame, onVerdict, onComplete, onError, onStop }) {
-    Object.assign(this, { judge, task, doneWhen, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
+  constructor({ judge, task, doneWhen, checklist = [], intervalMs = 8000, activeSeconds = 0, trace = [],
+    onFrame, onVerdict, onComplete, onError, onStop, onSample }) {
+    Object.assign(this, { judge, task, doneWhen, checklist, intervalMs, onFrame, onVerdict, onComplete, onError, onStop, onSample });
     this.history = [];
     this.streak = 0;
+    this.lowStreak = 0;
+    this.activeSeconds = activeSeconds; // carried over from earlier sharing sessions
+    this.trace = Array.isArray(trace) ? trace.slice(-200) : [];
+    this.lastTickAt = 0;
     this.busy = false;
     this.lastSig = null;
     this.lastJudgedAt = 0;
@@ -37,6 +50,8 @@ export class ScreenWatcher {
     const src = 'setInterval(() => postMessage(0), 2000)';
     this.ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     this.ticker.onmessage = () => this.tick();
+    this.startedAt = Date.now();
+    this.lastTickAt = this.startedAt;
     this.tick();
     return this.stream;
   }
@@ -86,28 +101,53 @@ export class ScreenWatcher {
   }
 
   async tick() {
-    if (!this.running || this.busy || !this.video.videoWidth) return;
+    if (!this.running) return;
     const now = Date.now();
+    // Count active time; a gap longer than a minute means the tab or machine slept.
+    const gap = (now - this.lastTickAt) / 1000;
+    if (gap > 0 && gap < 60) this.activeSeconds += gap;
+    this.lastTickAt = now;
+    if (this.busy || !this.video.videoWidth) return;
     if (now - this.lastJudgedAt < this.intervalMs) return;
     const sig = this.signature();
     // Re-check an unchanged screen only while a "done" verdict needs confirming.
-    if (!this.changedSince(sig) && this.streak === 0 && this.history.length) return;
+    if (!this.changedSince(sig) && this.streak === 0 && this.lowStreak === 0 && this.history.length) return;
     this.busy = true;
     this.lastJudgedAt = now;
     this.lastSig = sig;
     const image = this.capture();
     this.onFrame?.(image);
+    const t = Date.now();
+    this.onSample?.(() => this.capture(480, 0.5), t);
     try {
-      const verdict = await this.judge.judge({ task: this.task, doneWhen: this.doneWhen, image, history: this.history.slice(-5) });
+      const verdict = await this.judge.judge({
+        task: this.task, doneWhen: this.doneWhen, checklist: this.checklist, image, history: this.history.slice(-5),
+      });
       if (!this.running) return;
       this.history.push(verdict.activity);
-      const confident = verdict.completed && verdict.confidence >= 0.7;
+      // A judge that returns no per-item results is judged on its overall verdict alone.
+      const allMet = !this.checklist.length || !verdict.checklist.length ||
+        (verdict.checklist.length === this.checklist.length && verdict.checklist.every((c) => c.met));
+      const done = verdict.completed && allMet;
+      const confident = done && verdict.confidence >= 0.7;
+      const unsure = done && !confident && verdict.confidence >= 0.5;
       this.streak = confident ? this.streak + 1 : 0;
-      this.onVerdict?.(verdict, this.streak);
-      if (this.streak >= 2 || (confident && verdict.confidence >= 0.92)) {
+      this.lowStreak = unsure ? this.lowStreak + 1 : 0;
+      this.trace.push({
+        t: new Date(t).toISOString(),
+        activity: verdict.activity.slice(0, 160),
+        progress: verdict.progress,
+        completed: done,
+        confidence: Math.round(verdict.confidence * 100) / 100,
+        met: verdict.checklist.map((c) => (c.met ? 1 : 0)),
+      });
+      if (this.trace.length > 200) this.trace.splice(0, this.trace.length - 200);
+      this.onVerdict?.(verdict, this.streak || this.lowStreak, this.lowStreak > 0);
+      if (this.streak >= 2 || (confident && verdict.confidence >= 0.92) || this.lowStreak >= 3) {
         const evidenceImage = this.capture(800, 0.6);
+        const lowConfidence = !confident;
         this.stop();
-        this.onComplete?.(verdict, evidenceImage);
+        this.onComplete?.(verdict, evidenceImage, { lowConfidence });
       }
     } catch (e) {
       this.onError?.(e);

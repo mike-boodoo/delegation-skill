@@ -60,6 +60,25 @@ create table if not exists public.tasks (
   progress       int not null default 0 check (progress between 0 and 100),
   evidence       text,               -- why the model judged the task done
   evidence_image text,               -- final screen frame (JPEG data URL) shown to the delegator
+  -- Spec (set by the delegator when delegating; fixed afterwards)
+  project        text check (char_length(project) <= 80),               -- project / board the task belongs to (delegator may re-file it)
+  checklist      jsonb,              -- ["verifiable outcome", ...] the judge checks one by one
+  estimate_min   int check (estimate_min between 1 and 10000),                -- planned effort in minutes, for velocity and estimate accuracy
+  calibration    boolean not null default false,  -- deliberate fake, seeded to teach the judge what failure looks like
+  -- Capture (written by the assignee's browser while working)
+  checklist_result jsonb,            -- [{ "met": bool, "evidence": text }] per checklist item, latest verdict
+  trace          jsonb,              -- verdict timeline [{ t, activity, progress, completed, confidence }]
+  active_seconds int not null default 0,  -- time the screen was being shared and judged
+  confidence     real,               -- judge confidence at completion
+  low_confidence boolean not null default false,  -- completed on repeated mid-confidence verdicts: review carefully
+  training_opt_in boolean not null default false, -- assignee agreed to keep frames for training (separate, paid opt-in)
+  -- Label (human review of the judge's "done")
+  review         text check (review in ('approved', 'rejected', 'disputed')),
+  reviews        jsonb not null default '[]'::jsonb,  -- append-only log [{ at, by, verdict, item, note }]
+  -- Timing, set by the database (see guard_task_update), never trusted from clients
+  accepted_at    timestamptz,
+  completed_at   timestamptz,
+  reviewed_at    timestamptz,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
   check (delegator_id <> assignee_id)
@@ -67,6 +86,21 @@ create table if not exists public.tasks (
 
 -- Upgrading an existing project: add columns introduced after the first release.
 alter table public.tasks add column if not exists done_when text check (char_length(done_when) <= 500);
+alter table public.tasks add column if not exists project text check (char_length(project) <= 80);
+alter table public.tasks add column if not exists checklist jsonb;
+alter table public.tasks add column if not exists estimate_min int check (estimate_min between 1 and 10000);
+alter table public.tasks add column if not exists calibration boolean not null default false;
+alter table public.tasks add column if not exists checklist_result jsonb;
+alter table public.tasks add column if not exists trace jsonb;
+alter table public.tasks add column if not exists active_seconds int not null default 0;
+alter table public.tasks add column if not exists confidence real;
+alter table public.tasks add column if not exists low_confidence boolean not null default false;
+alter table public.tasks add column if not exists training_opt_in boolean not null default false;
+alter table public.tasks add column if not exists review text check (review in ('approved', 'rejected', 'disputed'));
+alter table public.tasks add column if not exists reviews jsonb not null default '[]'::jsonb;
+alter table public.tasks add column if not exists accepted_at timestamptz;
+alter table public.tasks add column if not exists completed_at timestamptz;
+alter table public.tasks add column if not exists reviewed_at timestamptz;
 
 create index if not exists tasks_assignee_idx  on public.tasks (assignee_id, created_at desc);
 create index if not exists tasks_delegator_idx on public.tasks (delegator_id, created_at desc);
@@ -89,26 +123,37 @@ create policy "parties can update their tasks" on public.tasks
   using (auth.uid() in (delegator_id, assignee_id))
   with check (auth.uid() in (delegator_id, assignee_id));
 
--- Who may move a task to which status:
---   assignee:  pending -> accepted | declined,  accepted -> completed
---   delegator: pending | accepted -> cancelled
+-- Who may change what:
+--   assignee:  pending -> accepted | declined,  accepted -> completed,
+--              completed -> accepted (rework) after a rejection or dispute,
+--              review rejected -> disputed
+--   delegator: pending | accepted -> cancelled,
+--              review a completed task: approved | rejected (also after a dispute)
 -- Nobody may change who the task is between or what it asks for.
+-- Timing columns are always set here, from the database clock.
 create or replace function public.guard_task_update()
 returns trigger language plpgsql as $$
 declare
   me uuid := auth.uid();
+  old_n int := jsonb_array_length(coalesce(old.reviews, '[]'::jsonb));
 begin
   if new.delegator_id <> old.delegator_id or new.assignee_id <> old.assignee_id
      or new.title <> old.title or new.created_at <> old.created_at
      or new.packet is distinct from old.packet or new.transcript is distinct from old.transcript
-     or new.done_when is distinct from old.done_when then
+     or new.done_when is distinct from old.done_when or new.checklist is distinct from old.checklist
+     or new.estimate_min is distinct from old.estimate_min or new.calibration <> old.calibration then
     raise exception 'task details cannot be changed';
   end if;
+  if new.project is distinct from old.project and me <> old.delegator_id then
+    raise exception 'only the delegator can move a task to another project';
+  end if;
 
+  -- Status transitions
   if new.status <> old.status then
     if me = old.assignee_id and (
          (old.status = 'pending'  and new.status in ('accepted', 'declined')) or
-         (old.status = 'accepted' and new.status = 'completed')) then
+         (old.status = 'accepted' and new.status = 'completed') or
+         (old.status = 'completed' and new.status = 'accepted' and old.review in ('rejected', 'disputed'))) then
       null;
     elsif me = old.delegator_id and old.status in ('pending', 'accepted') and new.status = 'cancelled' then
       null;
@@ -117,25 +162,100 @@ begin
     end if;
   end if;
 
+  -- Review labels
+  if new.review is distinct from old.review then
+    if new.status = 'accepted' and old.status = 'completed' and new.review is not distinct from old.review then
+      null;
+    elsif old.status = 'completed' and new.status = 'completed' and me = old.delegator_id
+          and new.review in ('approved', 'rejected') and old.review is distinct from 'approved' then
+      null;
+    elsif old.status = 'completed' and new.status = 'completed' and me = old.assignee_id
+          and old.review = 'rejected' and new.review = 'disputed' then
+      null;
+    elsif old.status = 'accepted' and new.status = 'completed' and new.review is null then
+      null; -- a resubmission after rework clears the previous verdict
+    else
+      raise exception 'review change not allowed';
+    end if;
+  end if;
+  -- The review log only grows, and earlier entries never change.
+  if jsonb_array_length(coalesce(new.reviews, '[]'::jsonb)) < old_n
+     or (old_n > 0 and (select jsonb_agg(e order by i) from jsonb_array_elements(new.reviews) with ordinality x(e, i) where i <= old_n)
+         is distinct from old.reviews) then
+    raise exception 'review history is append-only';
+  end if;
+
   -- Screen-reading results are written by the assignee's browser while the task is in progress.
-  if (new.activity, new.progress, new.evidence, new.evidence_image) is distinct from
-     (old.activity, old.progress, old.evidence, old.evidence_image)
+  if (new.activity, new.progress, new.evidence, new.evidence_image, new.checklist_result, new.trace,
+      new.active_seconds, new.confidence, new.low_confidence, new.training_opt_in) is distinct from
+     (old.activity, old.progress, old.evidence, old.evidence_image, old.checklist_result, old.trace,
+      old.active_seconds, old.confidence, old.low_confidence, old.training_opt_in)
      and not (me = old.assignee_id and old.status = 'accepted') then
     raise exception 'only the assignee can report progress on an accepted task';
   end if;
-  if length(coalesce(new.evidence_image, '')) > 600000 then
-    raise exception 'evidence image too large';
+  if length(coalesce(new.evidence_image, '')) > 600000 or length(coalesce(new.trace::text, '')) > 200000 then
+    raise exception 'evidence too large';
   end if;
+
+  -- Timing from the database clock
+  if new.status = 'accepted' and old.status = 'pending' then new.accepted_at := now(); else new.accepted_at := old.accepted_at; end if;
+  if new.status = 'completed' and old.status <> 'completed' then new.completed_at := now(); else new.completed_at := old.completed_at; end if;
+  if new.review is distinct from old.review and new.review is not null then new.reviewed_at := now(); else new.reviewed_at := old.reviewed_at; end if;
 
   new.updated_at := now();
   return new;
 end;
 $$;
 
+-- Inserted tasks start clean: no results, labels or timing supplied by the client.
+create or replace function public.guard_task_insert()
+returns trigger language plpgsql as $$
+begin
+  new.checklist_result := null; new.trace := null; new.active_seconds := 0; new.confidence := null;
+  new.low_confidence := false; new.training_opt_in := false; new.review := null; new.reviews := '[]'::jsonb;
+  new.accepted_at := null; new.completed_at := null; new.reviewed_at := null;
+  new.activity := null; new.progress := 0; new.evidence := null; new.evidence_image := null;
+  return new;
+end;
+$$;
+
+drop trigger if exists guard_task_insert on public.tasks;
+create trigger guard_task_insert
+  before insert on public.tasks
+  for each row execute function public.guard_task_insert();
+
 drop trigger if exists guard_task_update on public.tasks;
 create trigger guard_task_update
   before update on public.tasks
   for each row execute function public.guard_task_update();
+
+-- -------------------------------------------------------------- task frames
+-- Screen frames kept for training the judge, ONLY when the assignee opted in for that task.
+create table if not exists public.task_frames (
+  task_id uuid not null references public.tasks (id) on delete cascade,
+  idx     int not null check (idx between 0 and 199),
+  t_ms    int not null,             -- milliseconds since screen sharing started (same clock as tasks.trace)
+  image   text not null check (length(image) <= 200000),  -- small JPEG data URL
+  primary key (task_id, idx)
+);
+
+alter table public.task_frames enable row level security;
+
+drop policy if exists "parties can read frames" on public.task_frames;
+create policy "parties can read frames" on public.task_frames
+  for select to authenticated
+  using (exists (select 1 from public.tasks t where t.id = task_id and auth.uid() in (t.delegator_id, t.assignee_id)));
+
+drop policy if exists "opted-in assignee uploads frames" on public.task_frames;
+create policy "opted-in assignee uploads frames" on public.task_frames
+  for insert to authenticated
+  with check (exists (select 1 from public.tasks t where t.id = task_id and t.assignee_id = auth.uid()
+                      and t.training_opt_in and t.status = 'accepted'));
+
+drop policy if exists "assignee can delete own frames" on public.task_frames;
+create policy "assignee can delete own frames" on public.task_frames
+  for delete to authenticated
+  using (exists (select 1 from public.tasks t where t.id = task_id and t.assignee_id = auth.uid()));
 
 -- ---------------------------------------------------------------- realtime
 -- Lets the app push "new task" / "task done" notifications instantly.

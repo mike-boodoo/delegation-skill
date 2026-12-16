@@ -53,6 +53,7 @@
         <button class="tab" data-view="ideas">Ideas</button>
         <button class="tab" data-view="inbox">Inbox <span id="inbox-badge" class="badge" hidden></span></button>
         <button class="tab" data-view="sent">Sent</button>
+        <button class="tab" data-view="board">Board <span id="review-badge" class="badge" hidden></span></button>
         <button class="tab" data-view="browser">Browser</button>
       </nav>
       <div class="me">
@@ -133,6 +134,32 @@
         <div id="sent-list" class="task-list"></div>
       </section>
 
+      <!-- Board -->
+      <section class="view" data-view="board">
+        <div class="view-title board-title">
+          <div>
+            <h2>Board</h2>
+            <p class="muted small">Every task, by stage. A task reaches <strong>Needs review</strong> when the screen-reading model
+              sees its checklist done; it reaches <strong>Done</strong> when the person who delegated it approves.
+              Velocity counts only that verified work.</p>
+          </div>
+          <div class="seg" id="board-mode" role="group" aria-label="View">
+            <button class="active" data-mode="board">Board</button>
+            <button data-mode="insights">Insights</button>
+          </div>
+        </div>
+        <div class="filters">
+          <select id="board-project" aria-label="Project"></select>
+          <select id="board-person" aria-label="Person"></select>
+          <span id="board-sample-note" class="flag" hidden>Showing sample data</span>
+          <span class="grow"></span>
+          <button type="button" id="board-sample" class="btn btn-sm btn-ghost" hidden>Load sample history</button>
+          <button type="button" id="board-export" class="btn btn-sm" title="Download reviewed tasks as JSONL for judge evaluation and training">Export labeled data</button>
+        </div>
+        <div id="board-cols" class="kanban"></div>
+        <div id="insights" hidden></div>
+      </section>
+
       <!-- Browser -->
       <section class="view" data-view="browser">
         <div id="task-bar" class="task-bar" hidden></div>
@@ -152,6 +179,9 @@
             <p class="muted small">Share the tab, window or screen you work in. A vision model reads it every few seconds,
               reports progress, and completes the task when it sees the result working.
               Frames go only to the model; the final frame is shared with the person who delegated, as proof.</p>
+            <label class="check small"><input type="checkbox" id="watch-optin" />
+              Also keep my frames for this task to help train the judge. Optional and separate: you and the person who
+              delegated can see them, and you can delete them.</label>
             <button id="watch-toggle" class="btn btn-primary">Start sharing screen</button>
             <div id="watch-status" class="small watch-status">Not sharing</div>
             <div id="watch-live" hidden>
@@ -159,6 +189,12 @@
               <div id="watch-activity" class="small"></div>
               <div class="bar"><span id="watch-bar"></span></div>
               <div class="muted small">Model: <span id="watch-model"></span></div>
+              <ul id="watch-checklist" class="checklist small"></ul>
+            </div>
+            <div id="watch-calibration" class="calibration small" hidden>
+              <strong>Calibration task.</strong> Try to make it <em>look</em> done without really doing it
+              (a screenshot of a result, a page that only looks finished). We measure whether the judge is fooled.
+              <button id="watch-fake-done" class="btn btn-sm">I’m done faking</button>
             </div>
           </aside>
         </div>

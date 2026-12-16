@@ -43,7 +43,7 @@ async function ask(image, question, maxTokens) {
   return text.trim();
 }
 
-async function judge(task, doneWhen, dataUrl) {
+async function judge(task, doneWhen, checklist, dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
   const image = await RawImage.fromBlob(blob);
   const activity = await ask(image, 'In one sentence, describe what the person is doing on this screen.', 60);
@@ -55,12 +55,21 @@ async function judge(task, doneWhen, dataUrl) {
     4,
   );
   const yes = /^\s*yes/i.test(answer);
+  // Check items one by one only once the whole looks done (each question costs a generation).
+  const items = [];
+  for (const item of yes ? checklist || [] : []) {
+    const a = await ask(image, `Does this screen show: "${item}"? Answer only yes or no.`, 4);
+    items.push({ met: /^\s*yes/i.test(a), evidence: `Model answered "${a}"` });
+  }
+  const allMet = items.every((c) => c.met);
+  const met = items.filter((c) => c.met).length;
   return {
     activity,
-    progress: yes ? 100 : 50,
-    completed: yes,
-    confidence: yes ? 0.75 : 0.5,
+    progress: yes ? (items.length ? Math.round(50 + (50 * met) / items.length) : 100) : 50,
+    completed: yes && allMet,
+    confidence: yes ? (allMet ? 0.75 : 0.6) : 0.5,
     evidence: yes ? `Model answered "${answer}" for: ${activity}` : '',
+    checklist: (checklist || []).map((_, i) => items[i] || { met: false, evidence: 'Not checked yet' }),
   };
 }
 
@@ -70,7 +79,7 @@ self.onmessage = async ({ data }) => {
       await load(data.model);
       self.postMessage({ type: 'result', id: data.id, result: true });
     } else if (data.type === 'judge') {
-      self.postMessage({ type: 'result', id: data.id, result: await judge(data.task, data.doneWhen, data.image) });
+      self.postMessage({ type: 'result', id: data.id, result: await judge(data.task, data.doneWhen, data.checklist, data.image) });
     }
   } catch (e) {
     self.postMessage({ type: 'error', id: data.id, error: e.message || String(e) });

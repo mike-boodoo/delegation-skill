@@ -114,7 +114,7 @@ export function parseYesNo(text) {
 // Builds a hand-off packet that follows skill/references/delegation-protocol.md.
 // Completion is verified by a vision model watching the assignee's screen,
 // so the packet asks for no link or manual report back.
-export function buildPacket({ id, task, doneWhen, delegator, assignee, transcript }) {
+export function buildPacket({ id, task, doneWhen, checklist = [], calibration = false, delegator, assignee, transcript }) {
   return {
     delegation_id: id,
     parent_goal: `${delegator.display_name} asked ${assignee.display_name} to: ${task}`,
@@ -122,7 +122,9 @@ export function buildPacket({ id, task, doneWhen, delegator, assignee, transcrip
     targets: [],
     requested_output: { screen_verified_completion: true, activity_log: true },
     done_when: doneWhen || null,
+    acceptance_checklist: checklist,
+    calibration,
     response_format: 'json',
-    notes_for_reader: `${transcript ? `Spoken request: "${transcript}". ` : ''}Share your screen while you work; the task completes when the model sees it done.`,
+    notes_for_reader: `${transcript ? `Spoken request: "${transcript}". ` : ''}Share your screen while you work; the model checks each checklist item and sends the task for review when it sees them all done.${calibration ? ' Calibration task: make it look done without really doing it.' : ''}`,
   };
 }

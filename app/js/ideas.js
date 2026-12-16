@@ -5,6 +5,7 @@
 //   Known    classic, well-defined builds (to-do app, calculator…)
 //   General  broad work across coding, data, design, writing, research…
 
+import { specFieldsHtml, readSpecFields, checklistFromDone } from './spec.js';
 import { CATEGORIES, LEVELS, TOPICS } from './catalog.js';
 import { parseMemory, buildProfile, loadProfile, saveProfile, clearProfile, recommend } from './memory.js';
 
@@ -300,6 +301,7 @@ export function setupIdeas(ctx) {
         <input id="idea-title" value="${esc(task.title)}" maxlength="300" required />
         <label for="idea-done">Done when (the screen-reading model checks for this)</label>
         <textarea id="idea-done" rows="3" maxlength="500">${esc(task.done)}</textarea>
+        ${specFieldsHtml({ checklist: checklistFromDone(task.done), estimate_min: task.min, project: ctx.lastProject?.() }, { projects: ctx.projects?.() || [], esc })}
         <label>To</label>
         <div class="people-pick">
           ${others.length ? others.map((u, i) => `
@@ -317,7 +319,9 @@ export function setupIdeas(ctx) {
       const title = $('#idea-title').value.trim();
       if (!assignee || !title) return;
       try {
-        await ctx.delegate({ assignee, title, doneWhen: $('#idea-done').value.trim(), transcript: null });
+        const spec = readSpecFields($('#idea-form'));
+        if (!spec.checklist.length) spec.checklist = checklistFromDone($('#idea-done').value);
+        await ctx.delegate({ assignee, title, doneWhen: $('#idea-done').value.trim(), transcript: null, ...spec });
         ctx.closeModal();
         ctx.toast('Sent', `${assignee.display_name} will be asked to confirm or decline.`);
       } catch (err) {

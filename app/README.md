@@ -4,14 +4,17 @@ A web app that puts the Delegation Skill in people's hands:
 
 1. **Sign in** with Google or GitHub.
 2. **Turn on the assistant** (mic button) and say who should do what:
-   *"I want Alex to make a to-do app."* The assistant repeats the task back; say **"send"** or **"cancel"**.
+   *"I want Alex to make a to-do app."* The assistant repeats the task back with a **checklist**
+   (what "done" means, item by item), a **project** and an **estimate**. Edit them if you like, then say **"send"** or **"cancel"**.
 3. **Alex is notified** and accepts or declines.
 4. **Alex works in the Browser section** and shares the tab, window or screen they work in.
    A vision model reads the screen every few seconds and posts live progress
    ("Writing HTML for a to-do list in CodePen", 40%) to the person who delegated.
-5. **When the model sees the result working** (on two frames in a row, or once with very
-   high confidence), the task completes by itself. The delegator gets a notification (in-app, desktop
-   and spoken if their assistant is on) with the final frame and the model's reason.
+5. **When the model sees every checklist item done** (on two frames in a row, or once with very
+   high confidence), the task moves to **Needs review** by itself. The delegator gets a notification (in-app, desktop
+   and spoken if their assistant is on) with the final frame, each item's ✓/✗ and the model's reason.
+6. **The delegator approves, or requests changes** naming the checklist item that failed. The assignee reworks it or
+   disputes the review. Every verdict is logged; together they are the labels the judge is evaluated and trained on.
 
 Nobody pastes a link or presses "done": completion comes only from what is on screen.
 The hello world is a to-do app built on CodePen, but the task can be anything you can see on a screen.
@@ -45,11 +48,50 @@ exact JSON first.
 
 To add tasks, append to `CATALOG` (set `cat` to a key of `CATEGORIES`), or add to a topic's `niche` list in `TOPICS`.
 
+## Board: verified velocity
+
+The **Board** tab is the project-management view: kanban columns (Requested, In progress, Rework, Needs review, Done)
+filtered by project and person, and **Insights**:
+
+| Metric | Definition |
+|---|---|
+| Verified velocity | Estimated hours of work approved per week, mean of the last 4 full weeks, with change vs the 4 before |
+| Throughput | Verified tasks per week |
+| Cycle time | Median hours from accepted to seen done on screen |
+| Estimate accuracy | Median of active screen time ÷ estimate (1.3× means work takes 30% longer than planned) |
+| First-pass yield | Share of approved tasks never sent back |
+| Judge agreement | Of the completions the judge made on its own, the share a person approved |
+| Fakes caught | Of calibration tasks, the share the judge did **not** accept |
+| Forecast | Per project: open estimated hours ÷ that project's velocity, as a finish date |
+
+"Verified" is the difference from tools where velocity is whatever was dragged to Done: a task counts only if
+the judge saw it done on screen **and** a person approved it, and its active time is measured from the screen
+share, not self-reported. Calibration tasks never count toward velocity.
+
+**Calibration tasks** (a checkbox when delegating) ask the assignee to *fake* completion (a static screenshot of a
+result, a page that only looks finished). If the judge accepts it, it was fooled; if the assignee has to press
+"I'm done faking", it wasn't. This is how you measure the judge's false-accept rate on purpose instead of waiting for
+someone to cheat.
+
+**Low confidence**: if the judge says "done" three times in a row at 50–70% confidence, the task goes to review
+flagged *Low confidence — check carefully*, so a person makes the call the model couldn't.
+
+**Export labeled data** downloads every reviewed task as JSONL (spec, judge verdict and per-item results,
+human label and failed item, timing, verdict trace, final frame, and opted-in frames). See `ml/README.md` for
+evaluating judges and fine-tuning an open model on it.
+
+**Training frames** are a separate opt-in on the assignee's side, per task. Without it, only the final frame is kept
+(as proof for the delegator). In demo mode, opted-in frames stay in the assignee's tab memory only.
+
+In demo mode, **Load sample history** adds synthetic tasks over the last 8 weeks (marked "Sample", and the board
+shows *Showing sample data*) so the charts have something to show. **Remove sample history** deletes them.
+
 ## How the screen is read
 
 Websites can't look inside other sites, so the assignee shares their screen with the browser's
 standard screen-share prompt (`getDisplayMedia`). Frames are downscaled to JPEG, skipped when nothing changed,
-and sent to the **judge**, which returns `{ activity, progress, completed, confidence, evidence }`.
+and sent to the **judge**, which returns `{ activity, progress, completed, confidence, evidence, checklist }`
+(`checklist` is one `{ met, evidence }` per item). The task completes only when every item is met.
 
 | Judge | Where it runs | Cost | Set up |
 |---|---|---|---|
@@ -73,8 +115,11 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
    with the callback URL Supabase shows).
 3. Authentication → URL configuration: add your site URL (e.g. `https://your-site.vercel.app/app/`).
 4. Put the project URL and **anon** key in `app/config.js`.
-5. If you created the database before the Ideas tab existed, re-run `supabase/schema.sql` (it adds `done_when`).
-6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge and Claude recommendations) and, to keep strangers from spending your tokens,
+5. If you created the database before the Ideas or Board tabs existed, re-run `supabase/schema.sql`. It is safe to re-run:
+   it adds the new columns (`done_when`, checklist, review, timing…), the `task_frames` table, and the triggers that
+   set timing from the database clock and only let each side make its own moves (the assignee can't approve their
+   own work; the review log is append-only).
+6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge, checklists from `api/spec.js` and Claude recommendations) and, to keep strangers from spending your tokens,
    `SUPABASE_URL` + `SUPABASE_ANON_KEY` so `/api/judge` only accepts signed-in users.
 
 ## Limits to know
@@ -82,6 +127,9 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
 - Speech recognition needs Chrome, Edge or Safari; typed commands work everywhere.
 - Screen sharing needs a desktop browser.
 - The assignee's browser reports the model's verdict, so a determined assignee could fake completion.
-  To make that impossible, move the completion write into `api/judge.js` with the Supabase service-role key.
+  The delegator's review catches that, and calibration tasks measure how often it would get past the judge alone.
+  To close it fully, move the completion write into `api/judge.js` with the Supabase service-role key.
+- Velocity is only as good as estimates; estimate accuracy is shown next to it so a team that pads estimates is visible.
+- The judge only sees pixels. It can't run the app or click through it, so "works" means "looks like it works on screen".
 - Many sites (including CodePen's editor) refuse to load inside another page's frame. Open them with ↗
   and share that tab. The model reads pixels, so it works with any site.

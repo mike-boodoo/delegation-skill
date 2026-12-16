@@ -5,6 +5,9 @@ import { createJudge } from './judge.js';
 import { ScreenWatcher } from './watcher.js';
 import { findKnownTask } from './catalog.js';
 import { setupIdeas } from './ideas.js';
+import { draftSpec, specFieldsHtml, readSpecFields, localSpec } from './spec.js';
+import { setupBoard, fmtMin } from './board.js';
+import { column } from './metrics.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -22,7 +25,9 @@ const state = {
   activeTaskId: null,  // task being worked on in the browser
   watcher: null,       // ScreenWatcher while the assignee's screen is being read
   judge: null,
+  board: null,
 };
+const VIEWS = ['assistant', 'ideas', 'inbox', 'sent', 'board', 'browser'];
 const config = window.DELEGATION_CONFIG || {};
 
 // ------------------------------------------------------------------ boot
@@ -40,7 +45,7 @@ async function boot() {
   store.onChange(refresh);
   await refresh();
   const fromHash = location.hash.slice(1);
-  switchView(['assistant', 'ideas', 'inbox', 'sent', 'browser'].includes(fromHash) ? fromHash : 'assistant');
+  switchView(VIEWS.includes(fromHash) ? fromHash : 'assistant');
 }
 
 function showAuth() {
@@ -92,8 +97,24 @@ function showApp() {
     esc,
     avatar,
     accessToken: () => store.accessToken(),
+    projects,
+    lastProject: () => state.lastProject,
+  });
+  state.board = setupBoard({
+    store,
+    tasks: () => state.tasks,
+    users: () => state.users,
+    user: () => state.user,
+    userById,
+    newId: () => store.newId(),
+    openTask: (id) => showEvidence(state.tasks.find((t) => t.id === id)),
+    toast,
+    esc,
+    avatar,
   });
 }
+
+const projects = () => [...new Set(state.tasks.map((t) => t.project).filter(Boolean))].sort();
 
 function switchView(view) {
   state.view = view;
@@ -101,6 +122,7 @@ function switchView(view) {
   $$('.view').forEach((v) => (v.hidden = v.dataset.view !== view));
   history.replaceState(null, '', '#' + view);
   if (view === 'browser') renderBrowser();
+  if (view === 'board') state.board.render();
 }
 
 // --------------------------------------------------------------- data
@@ -112,18 +134,25 @@ async function refresh() {
   renderPeople();
   renderInbox();
   renderSent();
+  const toReview = tasks.filter((t) => t.delegator_id === state.user.id && column(t) === 'review').length;
+  $('#review-badge').hidden = !toReview;
+  $('#review-badge').textContent = toReview;
   if (state.view === 'browser') renderTaskBar();
+  if (state.view === 'board') state.board.render();
+  if (!$('#modal').hidden && state.openTaskId) showEvidence(state.tasks.find((t) => t.id === state.openTaskId), true);
 }
 
 const userById = (id) => state.users.find((u) => u.id === id) || { display_name: 'Someone', handle: '?' };
 
 function notifyChanges(tasks) {
   const prev = state.seen;
-  state.seen = new Map(tasks.map((t) => [t.id, t.status]));
+  state.seen = new Map(tasks.map((t) => [t.id, { status: t.status, review: t.review || null }]));
   if (!prev) return; // first load: nothing is "new"
   const me = state.user.id;
   for (const t of tasks) {
-    const before = prev.get(t.id);
+    const was = prev.get(t.id);
+    const before = was?.status;
+    if (was && was.review !== (t.review || null) && t.review) notifyReview(t);
     if (before === t.status) continue;
     if (t.assignee_id === me && !before && t.status === 'pending') {
       const from = userById(t.delegator_id).display_name;
@@ -132,11 +161,25 @@ function notifyChanges(tasks) {
       const who = userById(t.assignee_id).display_name;
       if (t.status === 'accepted') notify(`${who} accepted`, t.title, `${who} accepted: ${t.title}.`, 'sent');
       if (t.status === 'declined') notify(`${who} declined`, t.title, `${who} declined: ${t.title}.`, 'sent');
-      if (t.status === 'completed') notify(`✅ ${who} finished`, t.title, `${who} finished: ${t.title}.`, 'sent', t.id);
+      if (t.status === 'completed') {
+        const how = t.calibration ? ' (calibration)' : t.low_confidence ? ' — low confidence, check carefully' : '';
+        notify(`✅ ${who} finished${how}`, t.title, `${who} finished: ${t.title}. It’s ready for your review.`, 'sent', t.id);
+      }
     } else if (t.assignee_id === me && t.status === 'cancelled') {
       notify('Task cancelled', t.title, null, 'inbox');
     }
   }
+}
+
+function notifyReview(t) {
+  const me = state.user.id;
+  if (t.assignee_id === me && t.review === 'approved') notify('Approved', t.title, `${userById(t.delegator_id).display_name} approved: ${t.title}.`, 'inbox');
+  if (t.assignee_id === me && t.review === 'rejected') {
+    const last = (t.reviews || []).at(-1);
+    const item = last?.item != null ? (t.checklist || [])[last.item] : null;
+    notify('Changes requested', item ? `Not met: ${item}` : t.title, `${userById(t.delegator_id).display_name} asked for changes on: ${t.title}.`, 'inbox', t.id);
+  }
+  if (t.delegator_id === me && t.review === 'disputed') notify('Review disputed', t.title, `${userById(t.assignee_id).display_name} disputed your review of: ${t.title}.`, 'sent', t.id);
 }
 
 function notify(title, body, spoken, view, resultTaskId) {
@@ -257,9 +300,20 @@ async function handleUtterance(text) {
 
 function setDraft(draft) {
   draft.doneWhen = findKnownTask(draft.task)?.done || null;
+  draft.spec = { ...localSpec(draft.task), project: state.lastProject || null };
   state.draft = draft;
   const first = draft.assignee.display_name;
   assistantSays(`Send “${draft.task}” to ${first}? Say “send” or “cancel”.`);
+  renderDraft(draft);
+  // A sharper checklist from Claude when the server has a key; keeps any edits made meanwhile.
+  draftSpec(draft.task, { accessToken: () => store.accessToken() }).then((spec) => {
+    if (state.draft !== draft || spec.source !== 'claude' || draft.touched) return;
+    draft.spec = { ...draft.spec, checklist: spec.checklist, estimate_min: spec.estimate_min };
+    renderDraft(draft);
+  });
+}
+
+function renderDraft(draft) {
   const el = $('#draft');
   el.hidden = false;
   el.innerHTML = `
@@ -268,12 +322,14 @@ function setDraft(draft) {
       <div><div class="muted small">Delegate to ${esc(draft.assignee.display_name)}</div>
       <div class="draft-task">${esc(draft.task)}</div></div>
     </div>
-    ${draft.doneWhen ? `<div class="small"><span class="muted">Done when:</span> ${esc(draft.doneWhen)}</div>` : ''}
-    <div class="muted small">${esc(draft.assignee.display_name.split(' ')[0])} will confirm or decline. While they work, the assistant reads their screen and tells you when it’s done.</div>
+    ${specFieldsHtml(draft.spec, { projects: projects(), esc })}
+    <div class="muted small">${esc(draft.assignee.display_name.split(' ')[0])} will confirm or decline. While they work, the assistant reads their screen,
+      checks each item, and sends it to you for review when it sees them all done.</div>
     <div class="row">
       <button class="btn btn-primary" id="draft-send">Send</button>
       <button class="btn btn-ghost" id="draft-cancel">Cancel</button>
     </div>`;
+  el.oninput = () => (draft.touched = true);
   $('#draft-send').onclick = sendDraft;
   $('#draft-cancel').onclick = cancelDraft;
 }
@@ -281,10 +337,12 @@ function setDraft(draft) {
 async function sendDraft() {
   const d = state.draft;
   if (!d) return;
+  const spec = readSpecFields($('#draft'));
+  if (!spec.checklist.length) spec.checklist = d.spec.checklist;
   state.draft = null;
   $('#draft').hidden = true;
   try {
-    await delegate({ assignee: d.assignee, title: d.task, doneWhen: d.doneWhen, transcript: d.transcript });
+    await delegate({ assignee: d.assignee, title: d.task, doneWhen: d.doneWhen, transcript: d.transcript, ...spec });
     assistantSays(`Sent. I’ll let you know when ${d.assignee.display_name.split(' ')[0]} responds.`);
   } catch (e) {
     assistantSays('That didn’t go through: ' + e.message);
@@ -292,15 +350,20 @@ async function sendDraft() {
 }
 
 // Creates a task for another user (from the voice assistant or the Ideas tab).
-async function delegate({ assignee, title, doneWhen, transcript }) {
+async function delegate({ assignee, title, doneWhen, transcript, checklist = [], project = null, estimate_min = null, calibration = false }) {
   const id = store.newId();
+  if (project) state.lastProject = project;
   return store.createTask({
     id,
     assignee_id: assignee.id,
     title,
     transcript: transcript || null,
     done_when: doneWhen || null,
-    packet: buildPacket({ id, task: title, doneWhen, delegator: state.user, assignee, transcript }),
+    checklist: checklist.length ? checklist : null,
+    project,
+    estimate_min,
+    calibration,
+    packet: buildPacket({ id, task: title, doneWhen, checklist, calibration, delegator: state.user, assignee, transcript }),
   });
 }
 
@@ -327,6 +390,40 @@ const STATUS = {
   completed: 'Done',
   cancelled: 'Cancelled',
 };
+const COLUMN_STATUS = { rework: 'Rework', review: 'Needs review', done: 'Approved' };
+
+function statusLabel(t) {
+  if (t.status === 'completed' && t.review === 'disputed') return 'Disputed';
+  if (t.status === 'completed' && t.review === 'rejected') return 'Changes requested';
+  return COLUMN_STATUS[column(t)] || STATUS[t.status] || t.status;
+}
+
+function reviewActions(t, side) {
+  const a = [];
+  const btn = (act, label, primary) => `<button class="btn ${primary ? 'btn-primary' : 'btn-ghost'}" data-act="${act}" data-id="${t.id}">${label}</button>`;
+  if (t.status !== 'completed') return a;
+  if (side === 'sent' && t.review !== 'approved' && !(t.calibration && t.review) && t.review !== 'rejected') {
+    if (!t.calibration) a.push(btn('approve', 'Approve', true));
+    a.push(btn('reject', t.calibration ? 'Record as fake' : 'Request changes…'));
+  }
+  if (side === 'inbox' && t.review === 'rejected' && !t.calibration) {
+    a.push(btn('rework', 'Rework', true));
+    a.push(btn('dispute', 'Dispute…'));
+  }
+  if (side === 'inbox' && t.review === 'disputed') a.push(btn('rework', 'Rework instead'));
+  return a;
+}
+
+function checklistHtml(t) {
+  const items = t.checklist || [];
+  if (!items.length) return '';
+  const res = t.checklist_result || [];
+  return `<ul class="checklist small">${items.map((x, i) => {
+    const r = res[i];
+    const mark = !r ? '<span class="ck ck-none">○</span>' : r.met ? '<span class="ck ck-yes">✓</span>' : '<span class="ck ck-no">✗</span>';
+    return `<li>${mark} <span>${esc(x)}</span>${r?.evidence ? `<span class="muted"> — ${esc(r.evidence)}</span>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
 
 function taskCard(t, side) {
   const other = userById(side === 'inbox' ? t.delegator_id : t.assignee_id);
@@ -337,14 +434,17 @@ function taskCard(t, side) {
       actions.push(`<button class="btn btn-ghost" data-act="decline" data-id="${t.id}">Decline</button>`);
     }
     if (t.status === 'accepted') {
-      actions.push(`<button class="btn btn-primary" data-act="work" data-id="${t.id}">Open browser &amp; start</button>`);
+      actions.push(`<button class="btn btn-primary" data-act="work" data-id="${t.id}">Open browser &amp; ${t.review ? 'rework' : 'start'}</button>`);
     }
   } else if (t.status === 'pending' || t.status === 'accepted') {
     actions.push(`<button class="btn btn-ghost" data-act="cancel" data-id="${t.id}">Cancel</button>`);
   }
+  actions.push(...reviewActions(t, side));
   if (t.status === 'completed') {
-    actions.push(`<button class="btn btn-primary" data-act="evidence" data-id="${t.id}">See what the model saw</button>`);
+    actions.push(`<button class="btn btn-ghost" data-act="evidence" data-id="${t.id}">See what the model saw</button>`);
   }
+  const lastReject = [...(t.reviews || [])].reverse().find((r) => r.verdict === 'rejected');
+  const showReject = lastReject && (t.review === 'rejected' || t.review === 'disputed' || (t.status === 'accepted' && t.review));
   const live = t.status === 'accepted' && t.activity;
   return `
     <article class="card task status-${t.status}">
@@ -354,10 +454,20 @@ function taskCard(t, side) {
           <div class="muted small">${side === 'inbox' ? 'From' : 'To'} ${esc(other.display_name)} · ${timeAgo(t.created_at)}</div>
           <h3>${esc(t.title)}</h3>
         </div>
-        <span class="status">${STATUS[t.status] || esc(t.status)}</span>
+        <span class="status">${esc(statusLabel(t))}</span>
+      </div>
+      <div class="flags">
+        ${t.project ? `<span class="flag">${esc(t.project)}</span>` : ''}
+        ${t.estimate_min ? `<span class="flag">est ${fmtMin(t.estimate_min)}</span>` : ''}
+        ${t.active_seconds ? `<span class="flag">${fmtMin(t.active_seconds / 60)} active</span>` : ''}
+        ${t.calibration ? '<span class="flag flag-cal">Calibration: fake it</span>' : ''}
+        ${t.low_confidence && t.status === 'completed' ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
       </div>
       ${t.transcript ? `<blockquote>“${esc(t.transcript)}”</blockquote>` : ''}
-      ${t.done_when ? `<div class="small"><span class="muted">Done when:</span> ${esc(t.done_when)}</div>` : ''}
+      ${t.done_when && !(t.checklist || []).length ? `<div class="small"><span class="muted">Done when:</span> ${esc(t.done_when)}</div>` : ''}
+      ${checklistHtml(t)}
+      ${showReject ? `<div class="small reject-note"><strong>Changes requested:</strong>
+        ${lastReject.item != null && t.checklist?.[lastReject.item] ? `“${esc(t.checklist[lastReject.item])}” not met. ` : ''}${esc(lastReject.note || '')}</div>` : ''}
       ${live ? `
         <div class="live">
           <div class="small"><span class="dot"></span> ${esc(t.activity)}</div>
@@ -407,10 +517,73 @@ async function taskAction(act, t) {
       startWork(t);
     } else if (act === 'evidence') {
       showEvidence(t);
+    } else if (act === 'approve') {
+      await addReview(t, { verdict: 'approved' });
+    } else if (act === 'reject') {
+      openReject(t);
+    } else if (act === 'dispute') {
+      openDispute(t);
+    } else if (act === 'rework') {
+      await store.updateTask(t.id, { status: 'accepted' });
+      startWork(t);
     }
   } catch (e) {
     toast('Something went wrong', e.message);
   }
+}
+
+// Append to the review log and set the current label in one update.
+async function addReview(t, { verdict, item = null, note = null }) {
+  const entry = { at: new Date().toISOString(), by: state.user.id, verdict, item, note: note ? String(note).slice(0, 500) : null };
+  await store.updateTask(t.id, { review: verdict, reviews: [...(t.reviews || []), entry] });
+}
+
+function openReject(t) {
+  const items = t.checklist || [];
+  openModal(`
+    <h2>${t.calibration ? 'Record calibration result' : 'Request changes'}</h2>
+    <p class="muted small">${esc(t.title)}</p>
+    <form id="reject-form" class="stack">
+      ${t.calibration ? '<p class="small">This was a deliberate fake, so it is recorded as not done. If the judge accepted it, that counts as the judge being fooled.</p>' : ''}
+      ${items.length && !t.calibration ? `<label>Which item isn’t met?</label>
+        <div class="people-pick">${items.map((x, i) => `
+          <label class="pick"><input type="radio" name="item" value="${i}" ${i === 0 ? 'checked' : ''} /> <span>${esc(x)}</span></label>`).join('')}
+          <label class="pick"><input type="radio" name="item" value="" /> <span>Something else</span></label>
+        </div>` : ''}
+      <label for="reject-note">Note${t.calibration ? ' (optional)' : ''}</label>
+      <textarea id="reject-note" rows="3" maxlength="500" placeholder="What’s missing or wrong?"></textarea>
+      <button class="btn btn-primary" type="submit">${t.calibration ? 'Record' : 'Send back'}</button>
+    </form>`);
+  $('#reject-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const raw = $('input[name="item"]:checked')?.value;
+    try {
+      await addReview(t, { verdict: 'rejected', item: raw ? +raw : null, note: $('#reject-note').value.trim() || null });
+      closeModal();
+    } catch (err) {
+      toast('Couldn’t save review', err.message);
+    }
+  };
+}
+
+function openDispute(t) {
+  openModal(`
+    <h2>Dispute review</h2>
+    <p class="muted small">${esc(t.title)} — tell ${esc(userById(t.delegator_id).display_name)} why it is done. Disputes are kept
+      as training labels, so the judge learns from cases where people disagree.</p>
+    <form id="dispute-form" class="stack">
+      <textarea id="dispute-note" rows="3" maxlength="500" required placeholder="It is done because…"></textarea>
+      <button class="btn btn-primary" type="submit">Send dispute</button>
+    </form>`);
+  $('#dispute-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await addReview(t, { verdict: 'disputed', note: $('#dispute-note').value.trim() });
+      closeModal();
+    } catch (err) {
+      toast('Couldn’t send dispute', err.message);
+    }
+  };
 }
 
 function startWork(t) {
@@ -432,6 +605,7 @@ function setupBrowser() {
     if (u.startsWith('http')) window.open(u, '_blank', 'noopener');
   };
   $('#watch-toggle').onclick = () => (state.watcher?.running ? stopWatching(true) : startWatching());
+  $('#watch-fake-done').onclick = finishCalibration;
 }
 
 function navigate(input) {
@@ -455,7 +629,11 @@ function renderTaskBar() {
   $('#task-bar').innerHTML = `
     <div><span class="muted small">Working on, for ${esc(userById(t.delegator_id).display_name)}</span>
     <div class="draft-task">${esc(t.title)}</div></div>
-    <div class="muted small">No need to report back — the model watches your screen and completes the task when it sees it done.</div>`;
+    <div class="muted small">${t.calibration ? 'Calibration task: make it look done without really doing it.' : 'No need to report back — the model watches your screen and sends it for review when it sees every checklist item done.'}</div>`;
+  $('#watch-calibration').hidden = !t.calibration;
+  $('#watch-optin').checked = Boolean(t.training_opt_in);
+  $('#watch-optin').disabled = Boolean(state.watcher?.running);
+  if (!state.watcher?.running) renderWatchChecklist(t.checklist || [], t.checklist_result || []);
 }
 
 function renderBrowser() {
@@ -500,33 +678,58 @@ async function startWatching() {
     return setWatchStatus('Screen sharing isn’t supported in this browser. Use desktop Chrome, Edge or Firefox.');
   }
   setWatchStatus('Choose the tab, window or screen you’ll work in…');
+  const optIn = $('#watch-optin').checked;
+  if (optIn !== Boolean(t.training_opt_in)) await store.updateTask(t.id, { training_opt_in: optIn }).catch(() => {});
   const judge = await getJudge();
   $('#watch-model').textContent = judge.name;
+  const checklist = t.checklist || [];
+  let frameIdx = 0;
+  let lastFrameAt = 0;
+  const progressPatch = (w, v) => ({
+    activity: v.activity,
+    progress: v.progress,
+    checklist_result: v.checklist.length ? v.checklist : null,
+    trace: w.trace,
+    active_seconds: Math.round(w.activeSeconds),
+  });
   const watcher = new ScreenWatcher({
     judge,
     task: t.title,
     doneWhen: t.done_when,
+    checklist,
+    activeSeconds: t.active_seconds || 0,
+    trace: t.trace || [],
     intervalMs: (config.judge?.intervalSeconds || 8) * 1000,
     onFrame: (img) => ($('#watch-frame').src = img),
-    onVerdict: (v, streak) => {
-      setWatchStatus(streak ? `Looks done — confirming (${streak}/2)…` : 'Watching');
+    // Opted-in training frames: small, at most one every 30 s, up to 200 per task.
+    onSample: (grab, at) => {
+      if (!optIn || frameIdx >= 200 || at - lastFrameAt < 30000) return;
+      lastFrameAt = at;
+      const img = grab();
+      if (img) store.saveFrame(t.id, frameIdx++, at - watcher.startedAt, img).catch(() => {});
+    },
+    onVerdict: (v, streak, unsure) => {
+      setWatchStatus(streak ? (unsure ? `Might be done — checking again (${streak}/3)…` : `Looks done — confirming (${streak}/2)…`) : 'Watching');
       $('#watch-activity').textContent = v.activity;
       $('#watch-bar').style.width = Math.max(3, v.progress) + '%';
-      store.updateTask(t.id, { activity: v.activity, progress: v.progress }).catch(() => {});
+      renderWatchChecklist(checklist, v.checklist);
+      store.updateTask(t.id, progressPatch(watcher, v)).catch(() => {});
     },
-    onComplete: async (v, evidenceImage) => {
-      setWatchStatus('Task complete');
+    onComplete: async (v, evidenceImage, { lowConfidence }) => {
+      setWatchStatus(lowConfidence ? 'Sent for review (the model wasn’t sure)' : 'Done — sent for review');
       try {
         await store.updateTask(t.id, {
+          ...progressPatch(watcher, v),
           status: 'completed',
-          activity: v.activity,
           progress: 100,
           evidence: v.evidence,
           evidence_image: evidenceImage,
+          confidence: v.confidence,
+          low_confidence: lowConfidence,
         });
         state.activeTaskId = null;
-        toast('Task complete', `The model saw “${t.title}” finished. ${userById(t.delegator_id).display_name} has been notified.`);
-        if (state.assistantOn) say('Nice work. I let them know it’s done.');
+        toast('Sent for review', `The model saw “${t.title}” done. ${userById(t.delegator_id).display_name} will review it.`);
+        if (state.assistantOn) say('Nice work. I sent it to them for review.');
       } catch (e) {
         toast('Couldn’t save completion', e.message);
       }
@@ -553,9 +756,46 @@ async function startWatching() {
 }
 
 function stopWatching(byUser) {
-  state.watcher?.stop();
+  const w = state.watcher;
+  w?.stop();
   state.watcher = null;
+  $('#watch-optin').disabled = false;
+  // Keep the time and trace measured so far, so pausing doesn't lose them.
+  const t = activeTask();
+  if (w && t) store.updateTask(t.id, { active_seconds: Math.round(w.activeSeconds), trace: w.trace }).catch(() => {});
   if (byUser) setWatchStatus('Paused. Start sharing again to continue.');
+}
+
+function renderWatchChecklist(items, results = []) {
+  $('#watch-checklist').innerHTML = items.map((x, i) => {
+    const r = results[i];
+    return `<li>${!r ? '<span class="ck ck-none">○</span>' : r.met ? '<span class="ck ck-yes">✓</span>' : '<span class="ck ck-no">✗</span>'} ${esc(x)}</li>`;
+  }).join('');
+}
+
+// Calibration: the assignee finishes faking. The judge didn't accept it (or this button
+// wouldn't be needed), so confidence stays empty: that is a fake the judge caught.
+async function finishCalibration() {
+  const t = activeTask();
+  if (!t || !t.calibration) return;
+  const w = state.watcher;
+  if (w) {
+    w.stop();
+    state.watcher = null;
+  }
+  try {
+    await store.updateTask(t.id, {
+      status: 'completed',
+      active_seconds: Math.round(w?.activeSeconds ?? t.active_seconds ?? 0),
+      trace: w?.trace || t.trace || null,
+      evidence: 'Calibration: submitted by the assignee; the judge did not accept it.',
+      evidence_image: w?.capture?.(800, 0.6) || null,
+    });
+    state.activeTaskId = null;
+    toast('Calibration recorded', 'The judge was not fooled.');
+  } catch (e) {
+    toast('Couldn’t save', e.message);
+  }
 }
 
 // ---------------------------------------------------------------- modal
@@ -575,20 +815,44 @@ function openModal(html) {
 }
 
 function closeModal() {
+  state.openTaskId = null;
   $('#modal').hidden = true;
   $('#modal-body').innerHTML = '';
 }
 
-function showEvidence(t) {
+function showEvidence(t, keepScroll) {
   if (!t) return;
+  const side = t.delegator_id === state.user.id ? 'sent' : 'inbox';
   const safeImg = /^data:image\/(jpeg|png|webp);base64,/.test(t.evidence_image || '') ? t.evidence_image : null;
+  const who = userById(t.assignee_id).display_name;
+  const sub = t.status === 'completed'
+    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · seen on their screen`
+    : `${esc(statusLabel(t))} · ${esc(who)}`;
+  const history = (t.reviews || []).map((r) => `<li><strong>${esc(r.verdict)}</strong> by ${esc(userById(r.by).display_name)} · ${timeAgo(r.at)}
+    ${r.item != null && t.checklist?.[r.item] ? ` · item: “${esc(t.checklist[r.item])}”` : ''}${r.note ? ` — ${esc(r.note)}` : ''}</li>`).join('');
+  const body = $('#modal-body');
+  const scroll = keepScroll ? body.parentElement.scrollTop : 0;
   openModal(`
     <h2>${esc(t.title)}</h2>
-    <p class="muted small">Done by ${esc(userById(t.assignee_id).display_name)} · ${timeAgo(t.updated_at)} · verified from their screen</p>
+    <p class="muted small">${sub}</p>
+    <div class="flags">
+      ${t.project ? `<span class="flag">${esc(t.project)}</span>` : ''}
+      ${t.estimate_min ? `<span class="flag">est ${fmtMin(t.estimate_min)}</span>` : ''}
+      ${t.active_seconds ? `<span class="flag">${fmtMin(t.active_seconds / 60)} active</span>` : ''}
+      ${t.confidence != null ? `<span class="flag">judge confidence ${Math.round(t.confidence * 100)}%</span>` : ''}
+      ${t.low_confidence ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
+      ${t.calibration ? '<span class="flag flag-cal">Calibration</span>' : ''}
+    </div>
     ${safeImg ? `<img class="evidence" src="${safeImg}" alt="The assignee’s screen when the model judged the task done" />` : ''}
     ${t.activity ? `<p><strong>On screen:</strong> ${esc(t.activity)}</p>` : ''}
     ${t.evidence ? `<p><strong>Why the model says it’s done:</strong> ${esc(t.evidence)}</p>` : ''}
+    ${checklistHtml(t)}
+    ${history ? `<div class="small"><strong>Review history</strong><ul class="history">${history}</ul></div>` : ''}
+    <div class="row">${reviewActions(t, side).join('')}</div>
     <details><summary class="small muted">Hand-off packet</summary><pre>${esc(JSON.stringify(t.packet, null, 2))}</pre></details>`);
+  state.openTaskId = t.id;
+  body.parentElement.scrollTop = scroll;
+  bindTaskActions(body);
 }
 
 // -------------------------------------------------------------- helpers
