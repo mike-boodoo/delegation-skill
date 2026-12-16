@@ -16,6 +16,28 @@ A web app that puts the Delegation Skill in people's hands:
 Nobody pastes a link or presses "done": completion comes only from what is on screen.
 The hello world is a to-do app built on CodePen, but the task can be anything you can see on a screen.
 
+## Recommended tasks (Ideas tab)
+
+A searchable list of tasks worth delegating, filterable by kind, category and level. Each one says
+**what "done" looks like on screen**. That text travels with the task and is given to the screen-reading
+model, so completion is checked against it. Voice requests that match a known task, such as "make a to-do app",
+pick up its done criteria automatically.
+
+| Kind | What it is | Source |
+|---|---|---|
+| **Known** | Classic, well-defined builds: to-do app, calculator, weather app, kanban, Snake… | `app/js/catalog.js` |
+| **General** | Common work across frontend, backend, QA, DevOps, data, automation, AI, design, writing, research, productivity, teaching and marketing | `app/js/catalog.js` |
+| **For you** | Niche tasks for the signed-in person, from their imported chatbot memory | topic rules in `catalog.js`, plus optional Claude suggestions (`api/recommend.js`) |
+
+**Importing memory:** upload `conversations.json` from a ChatGPT or Claude data export, or paste saved memories
+or a chatbot's answer to "tell me everything you know about me". Parsing runs in the browser (`app/js/memory.js`).
+Only the detected interests, with mention counts, are kept in localStorage, plus up to 40 conversation titles or a
+4,000-character pasted summary. The export itself is never stored or uploaded. People can remove individual
+interests or forget everything. "Get more specific ideas from Claude" sends only that profile, and the UI shows the
+exact JSON first.
+
+To add tasks, append to `CATALOG` (general and known tasks) or to a topic's `niche` list in `TOPICS`.
+
 ## How the screen is read
 
 Websites can't look inside other sites, so the assignee shares their screen with the browser's
@@ -44,7 +66,8 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
    with the callback URL Supabase shows).
 3. Authentication → URL configuration: add your site URL (e.g. `https://your-site.vercel.app/app/`).
 4. Put the project URL and **anon** key in `app/config.js`.
-5. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge) and, to keep strangers from spending your tokens,
+5. If you created the database before the Ideas tab existed, re-run `supabase/schema.sql` (it adds `done_when`).
+6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge and Claude recommendations) and, to keep strangers from spending your tokens,
    `SUPABASE_URL` + `SUPABASE_ANON_KEY` so `/api/judge` only accepts signed-in users.
 
 ## Limits to know

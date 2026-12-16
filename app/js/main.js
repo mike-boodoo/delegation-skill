@@ -3,6 +3,8 @@ import { parseDelegation, parseYesNo, buildPacket } from './intent.js';
 import { Listener, speak, speechSupported } from './voice.js';
 import { createJudge } from './judge.js';
 import { ScreenWatcher } from './watcher.js';
+import { findKnownTask } from './catalog.js';
+import { setupIdeas } from './ideas.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -38,7 +40,7 @@ async function boot() {
   store.onChange(refresh);
   await refresh();
   const fromHash = location.hash.slice(1);
-  switchView(['assistant', 'inbox', 'sent', 'browser'].includes(fromHash) ? fromHash : 'assistant');
+  switchView(['assistant', 'ideas', 'inbox', 'sent', 'browser'].includes(fromHash) ? fromHash : 'assistant');
 }
 
 function showAuth() {
@@ -80,6 +82,17 @@ function showApp() {
   setupAssistant();
   setupBrowser();
   setupModal();
+  setupIdeas({
+    user: () => state.user,
+    users: () => state.users,
+    delegate,
+    toast,
+    openModal,
+    closeModal,
+    esc,
+    avatar,
+    accessToken: () => store.accessToken(),
+  });
 }
 
 function switchView(view) {
@@ -243,6 +256,7 @@ async function handleUtterance(text) {
 }
 
 function setDraft(draft) {
+  draft.doneWhen = findKnownTask(draft.task)?.done || null;
   state.draft = draft;
   const first = draft.assignee.display_name;
   assistantSays(`Send “${draft.task}” to ${first}? Say “send” or “cancel”.`);
@@ -254,6 +268,7 @@ function setDraft(draft) {
       <div><div class="muted small">Delegate to ${esc(draft.assignee.display_name)}</div>
       <div class="draft-task">${esc(draft.task)}</div></div>
     </div>
+    ${draft.doneWhen ? `<div class="small"><span class="muted">Done when:</span> ${esc(draft.doneWhen)}</div>` : ''}
     <div class="muted small">${esc(draft.assignee.display_name.split(' ')[0])} will confirm or decline. While they work, the assistant reads their screen and tells you when it’s done.</div>
     <div class="row">
       <button class="btn btn-primary" id="draft-send">Send</button>
@@ -268,19 +283,25 @@ async function sendDraft() {
   if (!d) return;
   state.draft = null;
   $('#draft').hidden = true;
-  const id = store.newId();
   try {
-    await store.createTask({
-      id,
-      assignee_id: d.assignee.id,
-      title: d.task,
-      transcript: d.transcript,
-      packet: buildPacket({ id, task: d.task, delegator: state.user, assignee: d.assignee, transcript: d.transcript }),
-    });
+    await delegate({ assignee: d.assignee, title: d.task, doneWhen: d.doneWhen, transcript: d.transcript });
     assistantSays(`Sent. I’ll let you know when ${d.assignee.display_name.split(' ')[0]} responds.`);
   } catch (e) {
     assistantSays('That didn’t go through: ' + e.message);
   }
+}
+
+// Creates a task for another user (from the voice assistant or the Ideas tab).
+async function delegate({ assignee, title, doneWhen, transcript }) {
+  const id = store.newId();
+  return store.createTask({
+    id,
+    assignee_id: assignee.id,
+    title,
+    transcript: transcript || null,
+    done_when: doneWhen || null,
+    packet: buildPacket({ id, task: title, doneWhen, delegator: state.user, assignee, transcript }),
+  });
 }
 
 function cancelDraft() {
@@ -336,6 +357,7 @@ function taskCard(t, side) {
         <span class="status">${STATUS[t.status] || esc(t.status)}</span>
       </div>
       ${t.transcript ? `<blockquote>“${esc(t.transcript)}”</blockquote>` : ''}
+      ${t.done_when ? `<div class="small"><span class="muted">Done when:</span> ${esc(t.done_when)}</div>` : ''}
       ${live ? `
         <div class="live">
           <div class="small"><span class="dot"></span> ${esc(t.activity)}</div>
@@ -483,6 +505,7 @@ async function startWatching() {
   const watcher = new ScreenWatcher({
     judge,
     task: t.title,
+    doneWhen: t.done_when,
     intervalMs: (config.judge?.intervalSeconds || 8) * 1000,
     onFrame: (img) => ($('#watch-frame').src = img),
     onVerdict: (v, streak) => {

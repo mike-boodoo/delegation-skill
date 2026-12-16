@@ -207,6 +207,7 @@ class DemoStore {
     const task = {
       id: fields.id || uid(),
       status: 'pending',
+      done_when: null,
       activity: null,
       progress: 0,
       evidence: null,

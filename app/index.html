@@ -50,6 +50,7 @@
       <a href="../" class="brand">Delegation Skill</a>
       <nav class="tabs" role="tablist">
         <button class="tab" data-view="assistant">Assistant</button>
+        <button class="tab" data-view="ideas">Ideas</button>
         <button class="tab" data-view="inbox">Inbox <span id="inbox-badge" class="badge" hidden></span></button>
         <button class="tab" data-view="sent">Sent</button>
         <button class="tab" data-view="browser">Browser</button>
@@ -90,6 +91,30 @@
             <ul id="people"></ul>
           </aside>
         </div>
+      </section>
+
+      <!-- Ideas -->
+      <section class="view" data-view="ideas">
+        <div class="view-title">
+          <h2>Recommended tasks to delegate</h2>
+          <p class="muted small">Every task ends in something visible on screen, so the screen-reading model can confirm it’s done.
+            <strong>Known</strong> tasks are classic builds, <strong>General</strong> ones are common work across fields,
+            and <strong>For you</strong> tasks come from your chatbot memory.</p>
+        </div>
+        <div id="memory-card" class="card memory"></div>
+        <div class="filters">
+          <div class="seg" role="group" aria-label="Kind">
+            <button class="active" data-kind="all">All</button>
+            <button data-kind="niche">For you</button>
+            <button data-kind="known">Known</button>
+            <button data-kind="general">General</button>
+          </div>
+          <input id="ideas-q" type="search" placeholder="Search tasks, skills…" />
+          <select id="ideas-cat" aria-label="Category"></select>
+          <select id="ideas-level" aria-label="Level"></select>
+          <span id="ideas-count" class="muted small"></span>
+        </div>
+        <div id="ideas-grid" class="ideas-grid"></div>
       </section>
 
       <!-- Inbox -->

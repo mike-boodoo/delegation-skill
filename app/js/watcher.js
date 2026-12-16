@@ -10,8 +10,8 @@ const SAMPLE_W = 32;
 const SAMPLE_H = 18;
 
 export class ScreenWatcher {
-  constructor({ judge, task, intervalMs = 8000, onFrame, onVerdict, onComplete, onError, onStop }) {
-    Object.assign(this, { judge, task, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
+  constructor({ judge, task, doneWhen, intervalMs = 8000, onFrame, onVerdict, onComplete, onError, onStop }) {
+    Object.assign(this, { judge, task, doneWhen, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
     this.history = [];
     this.streak = 0;
     this.busy = false;
@@ -98,7 +98,7 @@ export class ScreenWatcher {
     const image = this.capture();
     this.onFrame?.(image);
     try {
-      const verdict = await this.judge.judge({ task: this.task, image, history: this.history.slice(-5) });
+      const verdict = await this.judge.judge({ task: this.task, doneWhen: this.doneWhen, image, history: this.history.slice(-5) });
       if (!this.running) return;
       this.history.push(verdict.activity);
       const confident = verdict.completed && verdict.confidence >= 0.7;

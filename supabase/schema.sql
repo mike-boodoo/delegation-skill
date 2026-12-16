@@ -55,6 +55,7 @@ create table if not exists public.tasks (
   packet       jsonb,               -- hand-off packet (skill/references/delegation-protocol.md)
   status       text not null default 'pending'
                check (status in ('pending', 'accepted', 'declined', 'completed', 'cancelled')),
+  done_when      text,               -- what the screen shows when the task is finished (sent to the judge)
   activity       text,               -- latest "what's on screen" from the vision model
   progress       int not null default 0 check (progress between 0 and 100),
   evidence       text,               -- why the model judged the task done
@@ -63,6 +64,9 @@ create table if not exists public.tasks (
   updated_at   timestamptz not null default now(),
   check (delegator_id <> assignee_id)
 );
+
+-- Upgrading an existing project: add columns introduced after the first release.
+alter table public.tasks add column if not exists done_when text check (char_length(done_when) <= 500);
 
 create index if not exists tasks_assignee_idx  on public.tasks (assignee_id, created_at desc);
 create index if not exists tasks_delegator_idx on public.tasks (delegator_id, created_at desc);
@@ -96,7 +100,8 @@ declare
 begin
   if new.delegator_id <> old.delegator_id or new.assignee_id <> old.assignee_id
      or new.title <> old.title or new.created_at <> old.created_at
-     or new.packet is distinct from old.packet or new.transcript is distinct from old.transcript then
+     or new.packet is distinct from old.packet or new.transcript is distinct from old.transcript
+     or new.done_when is distinct from old.done_when then
     raise exception 'task details cannot be changed';
   end if;
 

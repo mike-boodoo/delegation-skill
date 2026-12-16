@@ -183,6 +183,48 @@ main { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
 @keyframes blink { 50% { opacity: .3; } }
 .evidence { width: 100%; border-radius: 10px; border: 1px solid var(--line); margin: .5rem 0; }
 
+/* Ideas */
+.view-title p { margin: .25rem 0 0; max-width: 760px; }
+.memory { padding: 1.1rem 1.25rem; margin: 1rem 0; display: flex; flex-direction: column; gap: .8rem; }
+.memory h3 { margin: 0 0 .2rem; }
+.memory-intro { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+.memory-intro .row { margin: 0; }
+.memory-options { display: grid; grid-template-columns: 1fr 1.4fr; gap: .8rem; }
+.memory-options .stack { align-items: flex-start; }
+.drop {
+  display: flex; flex-direction: column; justify-content: center; gap: .3rem; padding: 1rem; cursor: pointer; color: var(--text);
+  border: 1px dashed rgba(139, 92, 246, .6); border-radius: 12px; background: rgba(139, 92, 246, .06);
+}
+.drop:hover { background: rgba(139, 92, 246, .12); }
+.memory details ul { margin: .5rem 0 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .35rem; }
+.memory summary { cursor: pointer; color: var(--violet-2); }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .35rem .2rem .7rem; border-radius: 999px; background: rgba(139, 92, 246, .15); color: #ddd6fe; font-size: .82rem; }
+.chip button { background: none; border: 0; color: inherit; cursor: pointer; font-size: .9rem; opacity: .7; }
+.ai-row { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+.ai-row pre { max-height: 220px; }
+.filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-bottom: 1rem; }
+.filters input { width: 220px; padding: .45rem .7rem; }
+select { padding: .45rem .7rem; border-radius: 10px; border: 1px solid var(--line); background: #0f0f12; color: var(--text); font: inherit; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { background: none; border: 0; color: var(--muted); padding: .45rem .8rem; font: inherit; font-weight: 600; cursor: pointer; }
+.seg button.active { background: #27272a; color: var(--text); }
+.ideas-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: .9rem; }
+.idea { padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: .45rem; }
+.idea h3 { margin: 0; font-size: 1rem; }
+.idea p { margin: 0; }
+.idea .btn { align-self: flex-start; margin-top: auto; }
+.idea-meta { display: flex; gap: .5rem; align-items: center; }
+.badge-kind { font-size: .7rem; font-weight: 700; padding: .1rem .5rem; border-radius: 999px; background: #27272a; }
+.kind-niche .badge-kind { background: rgba(139, 92, 246, .2); color: var(--violet-2); }
+.kind-known .badge-kind { background: rgba(52, 211, 153, .15); color: var(--green); }
+.kind-general .badge-kind { background: rgba(56, 189, 248, .15); color: #38bdf8; }
+.why { color: var(--violet-2); }
+.idea-foot { display: flex; flex-wrap: wrap; gap: .25rem .8rem; }
+.people-pick { display: flex; flex-direction: column; gap: .4rem; }
+.pick { display: flex; align-items: center; gap: .6rem; color: var(--text); font-size: .95rem; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.pick input { width: auto; }
+
 /* Modal */
 .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .6); display: grid; place-items: center; padding: 1rem; }
 .modal-card {
@@ -203,8 +245,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
 
 @media (max-width: 800px) {
   .topbar { flex-wrap: wrap; gap: .5rem; padding: .6rem 1rem; }
-  .tabs { order: 3; width: 100%; overflow-x: auto; }
+  .tabs { order: 3; flex: 1 1 100%; overflow-x: auto; }
+  .toast { width: calc(100vw - 2rem); }
   #me-name { display: none; }
-  .assistant-grid, .browser-grid { grid-template-columns: 1fr; }
+  .assistant-grid, .browser-grid, .memory-options { grid-template-columns: 1fr; }
   main { padding: 1rem; }
 }

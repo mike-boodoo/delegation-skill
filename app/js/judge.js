@@ -30,12 +30,12 @@ class ClaudeJudge {
 
   async ready() {}
 
-  async judge({ task, image, history }) {
+  async judge({ task, doneWhen, image, history }) {
     const token = await this.getToken?.();
     const res = await fetch(this.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ task, image, history }),
+      body: JSON.stringify({ task, doneWhen, image, history }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `Judge failed (${res.status})`);
@@ -74,9 +74,9 @@ class LocalJudge {
     });
   }
 
-  async judge({ task, image }) {
+  async judge({ task, doneWhen, image }) {
     await this.ready();
-    return clampVerdict(await this.call({ type: 'judge', task, image }));
+    return clampVerdict(await this.call({ type: 'judge', task, doneWhen, image }));
   }
 }
 

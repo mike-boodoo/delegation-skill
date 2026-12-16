@@ -43,13 +43,15 @@ async function ask(image, question, maxTokens) {
   return text.trim();
 }
 
-async function judge(task, dataUrl) {
+async function judge(task, doneWhen, dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
   const image = await RawImage.fromBlob(blob);
   const activity = await ask(image, 'In one sentence, describe what the person is doing on this screen.', 60);
   const answer = await ask(
     image,
-    `The person was asked to: "${task}". Does this screen show that task finished and working? Answer only yes or no.`,
+    `The person was asked to: "${task}".` +
+      (doneWhen ? ` It is done when: ${doneWhen}` : '') +
+      ' Does this screen show that task finished and working? Answer only yes or no.',
     4,
   );
   const yes = /^\s*yes/i.test(answer);
@@ -68,7 +70,7 @@ self.onmessage = async ({ data }) => {
       await load(data.model);
       self.postMessage({ type: 'result', id: data.id, result: true });
     } else if (data.type === 'judge') {
-      self.postMessage({ type: 'result', id: data.id, result: await judge(data.task, data.image) });
+      self.postMessage({ type: 'result', id: data.id, result: await judge(data.task, data.doneWhen, data.image) });
     }
   } catch (e) {
     self.postMessage({ type: 'error', id: data.id, error: e.message || String(e) });
