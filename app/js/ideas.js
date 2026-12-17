@@ -7,6 +7,7 @@
 
 import { specFieldsHtml, readSpecFields, checklistFromDone } from './spec.js';
 import { CATEGORIES, LEVELS, TOPICS, POPULAR, CATALOG } from './catalog.js';
+import { PROVIDERS, INTEGRATION_TASKS, fillTemplate, defaultParams, integrationTaskById } from './integrations.js';
 import { parseMemory, buildProfile, loadProfile, saveProfile, clearProfile, recommend } from './memory.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -19,7 +20,7 @@ const MEMORY_PROMPT = 'Tell me everything you know about me: my job, projects, s
 
 export function setupIdeas(ctx) {
   const { esc } = ctx;
-  const ui = { kind: 'popular', cat: 'all', level: 'all', q: '' };
+  const ui = { kind: 'popular', cat: 'all', level: 'all', q: '', provider: 'all' };
   let profile = loadProfile(ctx.user().id);
   let aiConfigured = false;
 
@@ -189,6 +190,8 @@ export function setupIdeas(ctx) {
 
   // ------------------------------------------------------------------ grid
   function renderGrid() {
+    $('.cat-pick').hidden = ui.kind === 'integrations';
+    if (ui.kind === 'integrations') return renderIntegrations();
     const all = recommend(profile);
     const passes = (x, ignoreCat) => {
       if (ui.kind === 'popular' && popularRank(x) < 0) return false;
@@ -250,6 +253,107 @@ export function setupIdeas(ctx) {
         <button class="btn btn-sm btn-primary" data-idea="${i}">Delegate…</button>
       </article>`).join('');
     $$('[data-idea]').forEach((b) => (b.onclick = () => openDelegate(list[+b.dataset.idea])));
+  }
+
+  // ------------------------------------------- tasks on third-party services
+  // Each is checked through the service's API after the assignee signs in to it.
+  const shown = (text, t) => fillTemplate(text, {}).replace(/\{(\w+)\}/g, (_, k) =>
+    `‹${(t.params.find((x) => x.key === k)?.label || k).toLowerCase()}›`);
+
+  function renderIntegrations() {
+    const list = INTEGRATION_TASKS.filter((t) =>
+      (ui.provider === 'all' || t.provider === ui.provider) &&
+      (ui.level === 'all' || String(t.level) === ui.level) &&
+      (!ui.q || `${t.title} ${t.done} ${PROVIDERS[t.provider].name}`.toLowerCase().includes(ui.q)));
+    const counts = {};
+    INTEGRATION_TASKS.forEach((t) => (counts[t.provider] = (counts[t.provider] || 0) + 1));
+    $('#ideas-count').textContent = `${list.length} task${list.length === 1 ? '' : 's'}`;
+    $('#ideas-grid').innerHTML = `
+      <div class="provider-chips">
+        <button class="popular-chip ${ui.provider === 'all' ? 'active' : ''}" data-prov="all">All services <span class="muted">${INTEGRATION_TASKS.length}</span></button>
+        ${Object.entries(PROVIDERS).map(([id, p]) => `<button class="popular-chip ${ui.provider === id ? 'active' : ''}" data-prov="${id}" title="${esc(p.what)}">${esc(p.name)} <span class="muted">${counts[id] || 0}</span></button>`).join('')}
+      </div>
+      ${list.length ? list.map((t) => `
+        <article class="card idea kind-integration">
+          <div class="idea-meta small">
+            <span class="badge-kind provider-${t.provider}">${esc(PROVIDERS[t.provider].name)}</span>
+            <span class="muted">Checked through ${esc(PROVIDERS[t.provider].name)}’s API${t.kind === 'x.reader_read' || t.kind === 'x.reader_label' ? ' + in-app reader' : ''}</span>
+          </div>
+          <h3>${esc(shown(t.title, t))}</h3>
+          <p class="small"><span class="muted">Done when:</span> ${esc(shown(t.done, t))}</p>
+          <div class="idea-foot small muted"><span>${LEVELS[t.level] || ''}</span><span>~${formatMinutes(t.min)}</span>
+            <span>Assignee signs in to ${esc(PROVIDERS[t.provider].name)}</span></div>
+          <button class="btn btn-sm btn-primary" data-int="${esc(t.id)}">Delegate…</button>
+        </article>`).join('') : '<p class="muted">No tasks match these filters.</p>'}`;
+    $$('[data-prov]').forEach((b) => (b.onclick = () => { ui.provider = b.dataset.prov; renderGrid(); }));
+    $$('[data-int]').forEach((b) => (b.onclick = () => openIntegrationDelegate(integrationTaskById(b.dataset.int))));
+  }
+
+  function openIntegrationDelegate(t) {
+    const others = ctx.users().filter((u) => u.id !== ctx.user().id);
+    const prov = PROVIDERS[t.provider].name;
+    ctx.openModal(`
+      <h2>Delegate a task on ${esc(prov)}</h2>
+      <p class="muted small">${esc(t.baseline
+        ? `The assignee signs in to ${prov} when they start. What’s already there then doesn’t count; only what they add for this task does.`
+        : `The assignee signs in to ${prov} when they start. Only work done after they accept counts.`)}
+        The app only reads their account (read-only access) and never posts or changes anything.</p>
+      <form id="int-form" class="stack">
+        ${t.params.map((x) => `
+          <label for="int-${x.key}">${esc(x.label)}</label>
+          <input id="int-${x.key}" data-param="${x.key}" ${x.type === 'number' ? 'type="number" min="1" step="any"' : ''}
+            value="${esc(x.default)}" placeholder="${esc(x.placeholder || '')}" maxlength="300" ${/optional/i.test(x.label) ? '' : 'required'} />`).join('')}
+        <div class="card int-preview">
+          <strong id="int-title"></strong>
+          <p class="small"><span class="muted">Done when:</span> <span id="int-done"></span></p>
+        </div>
+        ${specFieldsHtml({ checklist: [], estimate_min: t.min, project: ctx.lastProject?.() }, { projects: ctx.projects?.() || [], esc })}
+        <label>To</label>
+        <div class="people-pick">
+          ${others.length ? others.map((u, i) => `
+            <label class="pick"><input type="radio" name="int-to" value="${esc(u.id)}" ${i === 0 ? 'checked' : ''} />
+              ${ctx.avatar(u)} <span>${esc(u.display_name)}</span></label>`).join('')
+            : '<p class="muted small">No one else has an account yet. Ask someone to sign in first.</p>'}
+        </div>
+        <p id="int-error" class="error" hidden></p>
+        <button class="btn btn-primary" type="submit" ${others.length ? '' : 'disabled'}>Send request</button>
+      </form>`);
+    const form = $('#int-form');
+    // The service's API decides, so there is no screen checklist and no calibration (faking) here.
+    ['checklist', 'calibration'].forEach((n) => (form.querySelector(`[name="${n}"]`).closest('label').hidden = true));
+    const read = () => {
+      const params = { ...defaultParams(t) };
+      $$('[data-param]', form).forEach((i) => (params[i.dataset.param] = i.value.trim()));
+      return params;
+    };
+    const update = () => {
+      const params = read();
+      $('#int-title').textContent = shown(fillTemplate(t.title, params), t);
+      $('#int-done').textContent = shown(fillTemplate(t.done, params), t);
+    };
+    form.oninput = update;
+    update();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const assignee = others.find((u) => u.id === $('input[name="int-to"]:checked', form)?.value);
+      if (!assignee) return;
+      const params = read();
+      const title = fillTemplate(t.title, params);
+      const done = fillTemplate(t.done, params);
+      try {
+        const spec = readSpecFields(form);
+        await ctx.delegate({
+          assignee, title, doneWhen: done, transcript: null, ...spec,
+          checklist: [done], calibration: false,
+          integration: { provider: t.provider, kind: t.kind.split('.')[1], params, taskId: t.id },
+        });
+        ctx.closeModal();
+        ctx.toast('Sent', `${assignee.display_name} will be asked to confirm, then sign in to ${prov}.`);
+      } catch (err) {
+        $('#int-error').textContent = err.message;
+        $('#int-error').hidden = false;
+      }
+    };
   }
 
   // ------------------------------------------------------- category picker
@@ -343,6 +447,8 @@ export function setupIdeas(ctx) {
   // Open the delegate form for a catalog task, e.g. from a link on the landing page.
   return {
     delegateById(id) {
+      const it = integrationTaskById(id);
+      if (it) return openIntegrationDelegate(it), true;
       const task = CATALOG.find((x) => x.id === id);
       if (task) openDelegate(task);
       return Boolean(task);

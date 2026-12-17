@@ -65,6 +65,7 @@ create table if not exists public.tasks (
   checklist      jsonb,              -- ["verifiable outcome", ...] the judge checks one by one
   estimate_min   int check (estimate_min between 1 and 10000),                -- planned effort in minutes, for velocity and estimate accuracy
   calibration    boolean not null default false,  -- deliberate fake, seeded to teach the judge what failure looks like
+  integration    jsonb,              -- { provider, kind, params, taskId }: checked through a third-party API (app/js/integrations.js)
   -- Capture (written by the assignee's browser while working)
   checklist_result jsonb,            -- [{ "met": bool, "evidence": text }] per checklist item, latest verdict
   trace          jsonb,              -- verdict timeline [{ t, activity, progress, completed, confidence }]
@@ -74,6 +75,7 @@ create table if not exists public.tasks (
   training_opt_in boolean not null default false, -- assignee agreed to keep frames for training (separate, paid opt-in)
   work_method    text check (work_method in ('manual', 'ai', 'ai_assisted')),  -- done by hand, by the assignee's AI agent, or both
   ai_usage       jsonb,              -- { person, ai, pages, runs, input_tokens, output_tokens, model }: actions and agent tokens
+  integration_state jsonb,           -- { since, baseline, read, labels, result }: the third-party API check's progress
   -- Label (human review of the judge's "done")
   review         text check (review in ('approved', 'rejected', 'disputed')),
   reviews        jsonb not null default '[]'::jsonb,  -- append-only log [{ at, by, verdict, item, note }]
@@ -100,6 +102,8 @@ alter table public.tasks add column if not exists low_confidence boolean not nul
 alter table public.tasks add column if not exists training_opt_in boolean not null default false;
 alter table public.tasks add column if not exists work_method text check (work_method in ('manual', 'ai', 'ai_assisted'));
 alter table public.tasks add column if not exists ai_usage jsonb;
+alter table public.tasks add column if not exists integration jsonb;
+alter table public.tasks add column if not exists integration_state jsonb;
 alter table public.tasks add column if not exists review text check (review in ('approved', 'rejected', 'disputed'));
 alter table public.tasks add column if not exists reviews jsonb not null default '[]'::jsonb;
 alter table public.tasks add column if not exists accepted_at timestamptz;
@@ -145,7 +149,8 @@ begin
      or new.title <> old.title or new.created_at <> old.created_at
      or new.packet is distinct from old.packet or new.transcript is distinct from old.transcript
      or new.done_when is distinct from old.done_when or new.checklist is distinct from old.checklist
-     or new.estimate_min is distinct from old.estimate_min or new.calibration <> old.calibration then
+     or new.estimate_min is distinct from old.estimate_min or new.calibration <> old.calibration
+     or new.integration is distinct from old.integration then
     raise exception 'task details cannot be changed';
   end if;
   if new.project is distinct from old.project and me <> old.delegator_id then
@@ -191,14 +196,17 @@ begin
 
   -- Screen-reading results are written by the assignee's browser while the task is in progress.
   if (new.activity, new.progress, new.evidence, new.evidence_image, new.checklist_result, new.trace,
-      new.active_seconds, new.confidence, new.low_confidence, new.training_opt_in, new.work_method, new.ai_usage) is distinct from
+      new.active_seconds, new.confidence, new.low_confidence, new.training_opt_in, new.work_method, new.ai_usage, new.integration_state) is distinct from
      (old.activity, old.progress, old.evidence, old.evidence_image, old.checklist_result, old.trace,
-      old.active_seconds, old.confidence, old.low_confidence, old.training_opt_in, old.work_method, old.ai_usage)
+      old.active_seconds, old.confidence, old.low_confidence, old.training_opt_in, old.work_method, old.ai_usage, old.integration_state)
      and not (me = old.assignee_id and old.status = 'accepted') then
     raise exception 'only the assignee can report progress on an accepted task';
   end if;
   if length(coalesce(new.ai_usage::text, '')) > 2000 then
     raise exception 'ai_usage too large';
+  end if;
+  if length(coalesce(new.integration_state::text, '')) > 100000 then
+    raise exception 'integration_state too large';
   end if;
   if length(coalesce(new.evidence_image, '')) > 600000 or length(coalesce(new.trace::text, '')) > 200000 then
     raise exception 'evidence too large';
@@ -218,8 +226,11 @@ $$;
 create or replace function public.guard_task_insert()
 returns trigger language plpgsql as $$
 begin
+  if length(coalesce(new.integration::text, '')) > 4000 then
+    raise exception 'integration too large';
+  end if;
   new.checklist_result := null; new.trace := null; new.active_seconds := 0; new.confidence := null;
-  new.low_confidence := false; new.training_opt_in := false; new.work_method := null; new.ai_usage := null; new.review := null; new.reviews := '[]'::jsonb;
+  new.low_confidence := false; new.training_opt_in := false; new.work_method := null; new.ai_usage := null; new.integration_state := null; new.review := null; new.reviews := '[]'::jsonb;
   new.accepted_at := null; new.completed_at := null; new.reviewed_at := null;
   new.activity := null; new.progress := 0; new.evidence := null; new.evidence_image := null;
   return new;

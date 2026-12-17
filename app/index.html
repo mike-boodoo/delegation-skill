@@ -105,7 +105,9 @@
           <p class="muted small">Every task ends in something visible on screen, so the browser-reading model can confirm it’s done.
             Use <strong>Categories</strong> to pick a field: design, writing, finance, hiring, events, teaching, coding and more.
             <strong>Known</strong> tasks are each field’s standard deliverables (a résumé, a budget, a press release, a to-do app),
-            <strong>General</strong> ones are common work, and <strong>For you</strong> tasks come from your chatbot memory.</p>
+            <strong>General</strong> ones are common work, and <strong>For you</strong> tasks come from your chatbot memory.
+            <strong>Apps &amp; accounts</strong> tasks happen on X, GitHub, Google Calendar, YouTube, Spotify, Notion or Strava:
+            the person signs in to that service and its API confirms the work.</p>
         </div>
         <div id="memory-card" class="card memory"></div>
         <div class="filters">
@@ -115,6 +117,7 @@
             <button data-kind="niche">For you</button>
             <button data-kind="known">Known</button>
             <button data-kind="general">General</button>
+            <button data-kind="integrations">Apps &amp; accounts</button>
           </div>
           <span class="cat-pick">
             <button type="button" id="ideas-cat-btn" class="btn btn-sm cat-btn" aria-haspopup="dialog">Categories</button>
@@ -217,6 +220,7 @@
               <button id="watch-fake-done" class="btn btn-sm">I’m done faking</button>
             </div>
           </aside>
+          <aside id="int-panel" class="card watch" hidden></aside>
         </div>
       </section>
     </main>

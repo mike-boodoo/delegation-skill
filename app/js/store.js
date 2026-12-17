@@ -225,6 +225,7 @@ class DemoStore {
       checklist: null,
       estimate_min: null,
       calibration: false,
+      integration: null,
       ...fields,
       // Like the database's insert guard: results, labels and timing never come from the client.
       activity: null,
@@ -239,6 +240,7 @@ class DemoStore {
       training_opt_in: false,
       work_method: null,
       ai_usage: null,
+      integration_state: null,
       review: null,
       reviews: [],
       accepted_at: null,

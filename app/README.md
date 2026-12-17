@@ -122,6 +122,62 @@ tokens), and in the labeled-data export. The judge's verdict doesn't depend on i
 The twelve most commonly delegated tasks (`POPULAR` in `app/js/catalog.js`) are the default view of the Ideas tab,
 chips under the assistant, and a section on the landing page. `/app/#ideas/<task-id>` opens the delegate form for a task.
 
+## Tasks on apps and accounts (X, GitHub, Google Calendar, YouTube, Spotify, Notion, Strava)
+
+Some work happens in someone's own account on another service. For those tasks the service's API, not a
+screen-reading model, decides when the task is done. They are in Ideas → **Apps & accounts** (59 tasks,
+`app/js/integrations.js`); the delegator fills in the details (topic, repository, distance…), and the task
+stores `integration = { provider, kind, params }`.
+
+When the assignee starts the task, the browser view shows a panel for that service instead of the browser monitor:
+they **sign in with the service** in a pop-up (read-only scopes, nothing is ever posted for them), and the app
+checks their account through the service's API at once, every minute, and on "Check now". When the API shows
+the task done, the task goes to the delegator for review with what the API returned (counts and links) as evidence.
+Only work done after the task was accepted counts. For lists without dates (X likes, bookmarks and follows,
+YouTube likes, followed Spotify artists), the app notes what is already there at sign-in and only counts new items.
+
+| Service | What can be delegated (each checked through its API) |
+|---|---|
+| **X** | Read N posts on a topic, read and label N posts (literal, sarcastic, joke…), bookmark, like, reply to or quote N posts on a topic, publish a post, a thread of N posts or a post with media, follow N accounts on a topic, build a list with N members, pin a new post, update the bio |
+| **GitHub** | Open or get merged N pull requests, review N pull requests, file, triage (comment on) or close N issues, push N commits, create a repository with a README, publish a release, get a green Actions run, publish GitHub Pages, update the README, star N repositories on a topic, share a gist |
+| **Google Calendar** | Schedule a meeting with given people, a video meeting, block N hours of focus time, add N events in a date range, set up a recurring event, answer every invitation, write a meeting agenda |
+| **YouTube** | Upload a video, add chapters, write a description and tags, build a playlist of N videos, subscribe to N channels on a topic, like N videos on a topic |
+| **Spotify** | Build a playlist of N tracks, start a collaborative playlist, listen to an album start to finish, listen to an artist for N minutes, save N tracks, follow N podcasts on a topic, follow N artists |
+| **Notion** | Write a page of N words, take meeting notes with given sections, build a database with given properties and N rows, move N rows to a status, check off a page's to-dos |
+| **Strava** | Run or ride N km, log N workouts, cover N km in total, climb N metres, run N km under a pace, create a route |
+
+**Reading on X.** X's API can't say what someone has read, so "read" tasks use a reader inside the app: posts
+come from X's recent search for the topic, and one counts as read once it has been at least half on screen for its
+reading time (3–20 seconds, by length). Labelling tasks also need a label (and an optional note) per post; the
+labels go to the delegator with the evidence.
+
+**Files:** `app/js/integrations.js` (catalog), `app/js/integration-panel.js` (sign-in, checks, X reader),
+`api/oauth/[provider].js` (sign-in), `api/integrations.js` (status, checks, X feed), `api/_lib/checks.js`
+(one check per task kind), `api/_lib/oauth-providers.js`, `api/_lib/crypto.js`.
+
+**Set up** (in Vercel's environment variables), for each service you want:
+
+| Service | Register an app at | Env vars |
+|---|---|---|
+| X | developer.x.com (OAuth 2.0, type "Web App") | `X_CLIENT_ID`, `X_CLIENT_SECRET` |
+| GitHub | github.com → Settings → Developer settings → OAuth Apps | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
+| Google Calendar and YouTube | console.cloud.google.com (OAuth client, "Web application"; enable the Calendar and YouTube Data APIs) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| Spotify | developer.spotify.com/dashboard | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` |
+| Notion | notion.so/my-integrations (public integration) | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` |
+| Strava | strava.com/settings/api | `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` |
+
+- Register the redirect URL `https://<your-domain>/api/oauth/<service>` with each, where `<service>` is
+  `x`, `github`, `gcal`, `youtube`, `spotify`, `notion` or `strava` (Google needs both `gcal` and `youtube`).
+- Set `INTEGRATIONS_SECRET` to a random string of 32+ characters. Sign-ins are kept encrypted with it in an
+  HttpOnly cookie in the assignee's browser; nothing is stored on the server.
+- Optionally set `PUBLIC_URL` (e.g. `https://your-site.vercel.app`) if the app is served under several domains.
+- A service whose keys aren't set shows "isn't set up on this server yet" to the assignee.
+
+Limits: X's API needs a paid developer plan for most reads (search, likes, bookmarks, follows). Google apps that
+aren't verified only work for test users you add in the Google console. Notion only sees pages the assignee shares
+with the app during sign-in. Spotify's "recently played" covers the last 50 tracks, so check long listening tasks
+while they happen. Matching on a topic uses the words of the topic (at least half must appear), not meaning.
+
 ## How the built-in browser is read
 
 There is no screen recording. When the assignee opens a task, a model starts reading the app's built-in
@@ -161,11 +217,13 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
 3. Authentication → URL configuration: add your site URL (e.g. `https://your-site.vercel.app/app/`).
 4. Put the project URL and **anon** key in `app/config.js`.
 5. If you created the database before the Ideas or Board tabs existed, re-run `supabase/schema.sql`. It is safe to re-run:
-   it adds the new columns (`done_when`, checklist, review, timing…), the `task_frames` table, and the triggers that
+   it adds the new columns (`done_when`, checklist, review, timing, `integration`…), the `task_frames` table, and the triggers that
    set timing from the database clock and only let each side make its own moves (the assignee can't approve their
    own work; the review log is append-only).
 6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge, the AI agent in `api/agent.js`, checklists from `api/spec.js` and Claude recommendations) and, to keep strangers from spending your tokens,
    `SUPABASE_URL` + `SUPABASE_ANON_KEY` so `/api/judge` only accepts signed-in users.
+7. For tasks on X, GitHub, Google Calendar, YouTube, Spotify, Notion or Strava, set `INTEGRATIONS_SECRET` and the
+   keys of each service you want (see "Tasks on apps and accounts" above).
 
 ## Limits to know
 

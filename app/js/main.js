@@ -6,6 +6,8 @@ import { BrowserWatcher, ScreenWatcher } from './watcher.js';
 import { BrowserAgent } from './agent.js';
 import { findKnownTask, popularTasks } from './catalog.js';
 import { setupIdeas } from './ideas.js';
+import { setupIntegrationPanel, itemsHtml } from './integration-panel.js';
+import { PROVIDERS } from './integrations.js';
 import { draftSpec, specFieldsHtml, readSpecFields, localSpec } from './spec.js';
 import { setupBoard, fmtMin } from './board.js';
 import { column } from './metrics.js';
@@ -99,6 +101,7 @@ function showApp() {
   setupAssistant();
   setupBrowser();
   setupModal();
+  state.integrationPanel = setupIntegrationPanel({ store, esc, toast });
   state.ideas = setupIdeas({
     user: () => state.user,
     users: () => state.users,
@@ -364,7 +367,7 @@ async function sendDraft() {
 }
 
 // Creates a task for another user (from the voice assistant or the Ideas tab).
-async function delegate({ assignee, title, doneWhen, transcript, checklist = [], project = null, estimate_min = null, calibration = false }) {
+async function delegate({ assignee, title, doneWhen, transcript, checklist = [], project = null, estimate_min = null, calibration = false, integration = null }) {
   const id = store.newId();
   if (project) state.lastProject = project;
   return store.createTask({
@@ -377,6 +380,7 @@ async function delegate({ assignee, title, doneWhen, transcript, checklist = [],
     project,
     estimate_min,
     calibration,
+    integration,
     packet: buildPacket({ id, task: title, doneWhen, checklist, calibration, delegator: state.user, assignee, transcript }),
   });
 }
@@ -455,7 +459,7 @@ function taskCard(t, side) {
   }
   actions.push(...reviewActions(t, side));
   if (t.status === 'completed') {
-    actions.push(`<button class="btn btn-ghost" data-act="evidence" data-id="${t.id}">See what the model saw</button>`);
+    actions.push(`<button class="btn btn-ghost" data-act="evidence" data-id="${t.id}">${t.integration ? 'See the evidence' : 'See what the model saw'}</button>`);
   }
   const lastReject = [...(t.reviews || [])].reverse().find((r) => r.verdict === 'rejected');
   const showReject = lastReject && (t.review === 'rejected' || t.review === 'disputed' || (t.status === 'accepted' && t.review));
@@ -922,12 +926,22 @@ function renderTaskBar() {
   const t = activeTask();
   if (!t && state.watcher?.running) stopWatching(false); // cancelled by the delegator
   $('#task-bar').hidden = !t;
-  $('#watch-panel').hidden = !t;
+  $('#watch-panel').hidden = !t || Boolean(t.integration);
+  if (!t || !t.integration) state.integrationPanel.hide();
   if (!t) return;
+  const prov = t.integration && (PROVIDERS[t.integration.provider]?.name || t.integration.provider);
   $('#task-bar').innerHTML = `
     <div><span class="muted small">Working on, for ${esc(userById(t.delegator_id).display_name)}</span>
     <div class="draft-task">${esc(t.title)}</div></div>
-    <div class="muted small">${t.calibration ? 'Calibration task: make it look done without really doing it.' : 'No need to report back — a model reads this browser in the background and sends it for review when every checklist item is done.'}</div>`;
+    <div class="muted small">${t.integration
+      ? `No need to report back — once you sign in to ${esc(prov)}, its API confirms when this is done and the task is sent for review.`
+      : t.calibration ? 'Calibration task: make it look done without really doing it.' : 'No need to report back — a model reads this browser in the background and sends it for review when every checklist item is done.'}</div>`;
+  // Tasks on a third-party service are checked through its API, not by reading the browser.
+  if (t.integration) {
+    if (state.watcher?.running) stopWatching(false);
+    state.integrationPanel.show(t, { onDone: (patch) => completeIntegration(t, patch), viewport: readerViewport });
+    return;
+  }
   $('#watch-calibration').hidden = !t.calibration;
   $('#watch-optin').checked = Boolean(t.training_opt_in);
   $('#watch-optin').disabled = Boolean(state.watcher?.running);
@@ -939,12 +953,31 @@ function renderTaskBar() {
   }
 }
 
+function readerViewport() {
+  browserState.url = browserState.loaded = 'about:reader';
+  browserState.frame = null;
+  browserState.page = null;
+  $('#page-codepen').hidden = true;
+  $('#url').value = 'about:reader';
+  return $('#viewport');
+}
+
+async function completeIntegration(t, patch) {
+  await store.updateTask(t.id, { ...patch, ...workPatch(t) });
+  if (state.activeTaskId === t.id) state.activeTaskId = null;
+  state.integrationPanel.hide();
+  toast('Sent for review', `${PROVIDERS[t.integration.provider]?.name}’s API shows “${t.title}” done. ${userById(t.delegator_id).display_name} will review it.`);
+  if (state.assistantOn) say('Nice work. I sent it to them for review.');
+}
+
 function renderBrowser() {
   renderTaskBar();
-  const u = browserState.url;
+  let u = browserState.url;
   $('#url').value = u;
   if (browserState.loaded === u) return browserState.loading || Promise.resolve(); // keep the page (and what's typed in it) when switching tabs
-  if (u === 'about:home') {
+  if (u.startsWith('about:')) {
+    browserState.url = u = 'about:home';
+    $('#url').value = u;
     browserState.loaded = u;
     browserState.frame = null;
     browserState.page = null;
@@ -1218,8 +1251,9 @@ function showEvidence(t, keepScroll) {
   const side = t.delegator_id === state.user.id ? 'sent' : 'inbox';
   const safeImg = /^data:image\/(jpeg|png|webp);base64,/.test(t.evidence_image || '') ? t.evidence_image : null;
   const who = userById(t.assignee_id).display_name;
+  const prov = t.integration && (PROVIDERS[t.integration.provider]?.name || t.integration.provider);
   const sub = t.status === 'completed'
-    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · seen in their built-in browser`
+    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · ${prov ? `confirmed through ${esc(prov)}` : 'seen in their built-in browser'}`
     : `${esc(statusLabel(t))} · ${esc(who)}`;
   const history = (t.reviews || []).map((r) => `<li><strong>${esc(r.verdict)}</strong> by ${esc(userById(r.by).display_name)} · ${timeAgo(r.at)}
     ${r.item != null && t.checklist?.[r.item] ? ` · item: “${esc(t.checklist[r.item])}”` : ''}${r.note ? ` — ${esc(r.note)}` : ''}</li>`).join('');
@@ -1232,15 +1266,16 @@ function showEvidence(t, keepScroll) {
       ${t.project ? `<span class="flag">${esc(t.project)}</span>` : ''}
       ${t.estimate_min ? `<span class="flag">est ${fmtMin(t.estimate_min)}</span>` : ''}
       ${t.active_seconds ? `<span class="flag">${fmtMin(t.active_seconds / 60)} active</span>` : ''}
-      ${t.confidence != null ? `<span class="flag">judge confidence ${Math.round(t.confidence * 100)}%</span>` : ''}
+      ${t.confidence != null && !prov ? `<span class="flag">judge confidence ${Math.round(t.confidence * 100)}%</span>` : ''}
       ${t.low_confidence ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
       ${t.calibration ? '<span class="flag flag-cal">Calibration</span>' : ''}
       ${methodBadge(t)}
     </div>
-    ${methodDetail(t)}
+    ${prov ? '' : methodDetail(t)}
     ${safeImg ? `<img class="evidence" src="${safeImg}" alt="The assignee’s screen when the model judged the task done" />` : ''}
     ${t.activity ? `<p><strong>On screen:</strong> ${esc(t.activity)}</p>` : ''}
-    ${t.evidence ? `<p><strong>Why the model says it’s done:</strong> ${esc(t.evidence)}</p>` : ''}
+    ${t.evidence ? `<p><strong>${prov ? `What ${esc(prov)} shows` : 'Why the model says it’s done'}:</strong> ${esc(t.evidence)}</p>` : ''}
+    ${t.integration_state?.result ? itemsHtml(t.integration_state.result.items, esc) : ''}
     ${checklistHtml(t)}
     ${history ? `<div class="small"><strong>Review history</strong><ul class="history">${history}</ul></div>` : ''}
     <div class="row">${reviewActions(t, side).join('')}</div>

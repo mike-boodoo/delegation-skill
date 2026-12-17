@@ -358,3 +358,29 @@ table.data td .avatar { width: 20px; height: 20px; font-size: .55rem; vertical-a
   border-radius: 999px; padding: .3rem .75rem; font: inherit; font-size: .82rem; cursor: pointer; }
 .popular-chip:hover { background: rgba(139, 92, 246, .25); }
 #page-codepen { white-space: nowrap; }
+
+/* Tasks on third-party services (Apps & accounts) */
+.provider-chips { display: flex; flex-wrap: wrap; gap: .4rem; grid-column: 1 / -1; }
+.popular-chip.active { background: rgba(139, 92, 246, .35); border-color: var(--violet-2); color: #fff; }
+.kind-integration .badge-kind { background: rgba(251, 191, 36, .15); color: var(--amber); }
+.kind-integration .badge-kind.provider-x { background: #27272a; color: #fff; }
+.kind-integration .badge-kind.provider-github { background: rgba(244, 244, 245, .12); color: #e4e4e7; }
+.kind-integration .badge-kind.provider-gcal { background: rgba(96, 165, 250, .15); color: #93c5fd; }
+.kind-integration .badge-kind.provider-youtube { background: rgba(248, 113, 113, .15); color: var(--red); }
+.kind-integration .badge-kind.provider-spotify { background: rgba(52, 211, 153, .15); color: var(--green); }
+.kind-integration .badge-kind.provider-notion { background: rgba(212, 212, 216, .15); color: #f4f4f5; }
+.kind-integration .badge-kind.provider-strava { background: rgba(251, 146, 60, .15); color: #fdba74; }
+.int-preview { padding: .7rem .9rem; }
+.int-preview p { margin: .3rem 0 0; }
+.int-items { margin: .4rem 0 0; padding-left: 1.1rem; max-height: 14rem; overflow: auto; }
+.int-items li { margin: .15rem 0; overflow-wrap: anywhere; }
+.int-items a { color: var(--violet-2); }
+.x-reader { padding: 1rem; display: flex; flex-direction: column; gap: .6rem; overflow: auto; height: 100%; }
+.x-reader-head { position: sticky; top: 0; background: var(--bg); padding: .3rem 0; }
+.x-post { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; transition: border-color .3s; }
+.x-post p { margin: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.x-post.read { border-color: rgba(52, 211, 153, .5); }
+.x-post a { color: var(--violet-2); margin-left: .4rem; }
+.x-read-mark { color: var(--green); margin-left: .4rem; }
+.x-label select, .x-label input { font: inherit; }
+.x-label input { flex: 1; min-width: 8rem; }
