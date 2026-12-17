@@ -9,6 +9,102 @@
 const SAMPLE_W = 32;
 const SAMPLE_H = 18;
 
+export class BrowserWatcher {
+  constructor({ judge, task, browser, intervalMs = 8000, onFrame, onVerdict, onComplete, onError, onStop }) {
+    Object.assign(this, { judge, task, browser, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
+    this.history = [];
+    this.streak = 0;
+    this.busy = false;
+    this.running = false;
+    this.lastTranscript = '';
+  }
+
+  async start() {
+    this.running = true;
+    this.observed = [];
+    this.attachToFrame();
+    this.ticker = setInterval(() => this.tick(), this.intervalMs);
+    await this.tick();
+  }
+
+  attachToFrame() {
+    this.frameLoadHandler = () => {
+      this.observeFrameDocument();
+      this.observed.push(`Navigated/loaded ${this.browser.src}`);
+    };
+    this.browser.addEventListener('load', this.frameLoadHandler);
+    this.observeFrameDocument();
+  }
+
+  observeFrameDocument() {
+    try {
+      const doc = this.browser.contentDocument;
+      if (!doc || this.observedDocument === doc) return;
+      this.observedDocument = doc;
+      const record = (event) => {
+        if (event.type === 'keydown') this.observed.push(`Key: ${event.key}`);
+        if (event.type === 'input') this.observed.push(`Edited: ${event.target?.name || event.target?.id || event.target?.tagName || 'field'}`);
+        if (this.observed.length > 100) this.observed = this.observed.slice(-100);
+      };
+      doc.addEventListener('keydown', record, true);
+      doc.addEventListener('input', record, true);
+    } catch {
+      // Cross-origin iframe contents are intentionally inaccessible to web apps.
+    }
+  }
+
+  stop() {
+    if (!this.running) return;
+    this.running = false;
+    clearInterval(this.ticker);
+    this.browser.removeEventListener('load', this.frameLoadHandler);
+    this.onStop?.();
+  }
+
+  transcript() {
+    let text = '';
+    try {
+      const doc = this.browser.contentDocument;
+      if (doc) {
+        text = [
+          `Title: ${doc.title}`,
+          `URL: ${this.browser.src}`,
+          doc.body?.innerText?.slice(0, 8000) || '',
+        ].filter(Boolean).join('\n');
+      }
+    } catch {
+      text = `Built-in browser URL: ${this.browser.src}\nPage contents are cross-origin and cannot be read by this web app.`;
+    }
+    const activity = this.observed.splice(0).join('\n');
+    return [text, activity ? `Recent browser activity:\n${activity}` : ''].filter(Boolean).join('\n\n').slice(0, 12000);
+  }
+
+  async tick() {
+    if (!this.running || this.busy) return;
+    const transcript = this.transcript();
+    if (!transcript || transcript === this.lastTranscript) return;
+    this.lastTranscript = transcript;
+    this.busy = true;
+    this.onFrame?.(null, transcript);
+    try {
+      const verdict = await this.judge.judge({ task: this.task, text: transcript, history: this.history.slice(-5) });
+      if (!this.running) return;
+      this.history.push(verdict.activity);
+      const confident = verdict.completed && verdict.confidence >= 0.7;
+      this.streak = confident ? this.streak + 1 : 0;
+      this.onVerdict?.(verdict, this.streak);
+      if (this.streak >= 2 || (confident && verdict.confidence >= 0.92)) {
+        this.stop();
+        this.onComplete?.(verdict, null);
+      }
+    } catch (e) {
+      this.onError?.(e);
+    } finally {
+      this.busy = false;
+    }
+  }
+}
+
 export class ScreenWatcher {
   constructor({ judge, task, intervalMs = 8000, onFrame, onVerdict, onComplete, onError, onStop }) {
     Object.assign(this, { judge, task, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });

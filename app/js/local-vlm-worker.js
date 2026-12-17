@@ -62,13 +62,35 @@ async function judge(task, dataUrl) {
   };
 }
 
+async function judgeText(task, text) {
+  const prompt = processor.apply_chat_template(
+    [{ role: 'user', content: [{ type: 'text', text: `Built-in browser state:\n${text.slice(0, 12000)}\n\nTask: ${task}\nDescribe what is happening and whether the task is finished. Answer with activity only.` }] }],
+    { add_generation_prompt: true },
+  );
+  const inputs = await processor(prompt);
+  const out = await model.generate({ ...inputs, max_new_tokens: 120, do_sample: false });
+  const [answer] = processor.batch_decode(out.slice(null, [inputs.input_ids.dims.at(-1), null]), { skip_special_tokens: true });
+  const completed = /\b(finished|complete|done)\b/i.test(answer) && /\b(yes|finished|complete|done)\b/i.test(answer);
+  return {
+    activity: answer.trim().slice(0, 300),
+    progress: completed ? 100 : 50,
+    completed,
+    confidence: completed ? 0.65 : 0.5,
+    evidence: answer.trim().slice(0, 500),
+  };
+}
+
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === 'load') {
       await load(data.model);
       self.postMessage({ type: 'result', id: data.id, result: true });
     } else if (data.type === 'judge') {
-      self.postMessage({ type: 'result', id: data.id, result: await judge(data.task, data.image) });
+      self.postMessage({
+        type: 'result',
+        id: data.id,
+        result: data.image ? await judge(data.task, data.image) : await judgeText(data.task, data.text || ''),
+      });
     }
   } catch (e) {
     self.postMessage({ type: 'error', id: data.id, error: e.message || String(e) });

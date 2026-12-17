@@ -6,8 +6,8 @@ A web app that puts the Delegation Skill in people's hands:
 2. **Turn on the assistant** (mic button) and say who should do what:
    *"I want Alex to make a to-do app."* The assistant repeats the task back; say **"send"** or **"cancel"**.
 3. **Alex is notified** and accepts or declines.
-4. **Alex works in the Browser section** and shares the tab, window or screen they work in.
-   A vision model reads the screen every few seconds and posts live progress
+4. **Alex works in the Browser section**. The built-in browser is monitored directly,
+   and a model reads page state and browser activity every few seconds, posting live progress
    ("Writing HTML for a to-do list in CodePen", 40%) to the person who delegated.
 5. **When the model sees the result working** (on two frames in a row, or once with very
    high confidence), the task completes by itself. The delegator gets a notification (in-app, desktop
@@ -16,11 +16,13 @@ A web app that puts the Delegation Skill in people's hands:
 Nobody pastes a link or presses "done": completion comes only from what is on screen.
 The hello world is a to-do app built on CodePen, but the task can be anything you can see on a screen.
 
-## How the screen is read
+## How the built-in browser is read
 
-Websites can't look inside other sites, so the assignee shares their screen with the browser's
-standard screen-share prompt (`getDisplayMedia`). Frames are downscaled to JPEG, skipped when nothing changed,
-and sent to the **judge**, which returns `{ activity, progress, completed, confidence, evidence }`.
+The app starts browser-state monitoring without a screen-recording prompt. For pages the app can inspect,
+it transcribes page text and same-origin browser activity and sends that state to the **judge**. Cross-origin
+page contents are restricted by browser security; "Advanced: share another screen/tab" is available explicitly
+for an external screen-share fallback. Shared frames are downscaled to JPEG and sent to the judge.
+Both sources return `{ activity, progress, completed, confidence, evidence }`.
 
 | Judge | Where it runs | Cost | Set up |
 |---|---|---|---|
