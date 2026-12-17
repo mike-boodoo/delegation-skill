@@ -23,7 +23,8 @@ skill/
 │   ├── delegation-protocol.md    # Request & response schemas
 │   └── examples.md               # Concrete walkthroughs
 └── scripts/
-    └── log_delegation.py         # Helper to emit structured training records
+    ├── log_delegation.py         # Helper to emit structured training records
+    └── a2a_delegate.py           # Delegate to another agent over A2A and wait for the result
 ```
 
 ## Quick Start (Grok / compatible agents)

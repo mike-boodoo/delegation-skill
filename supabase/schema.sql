@@ -66,6 +66,7 @@ create table if not exists public.tasks (
   estimate_min   int check (estimate_min between 1 and 10000),                -- planned effort in minutes, for velocity and estimate accuracy
   calibration    boolean not null default false,  -- deliberate fake, seeded to teach the judge what failure looks like
   integration    jsonb,              -- { provider, kind, params, taskId }: a task on a site that needs a sign-in, done in the cloud browser (app/js/integrations.js)
+  source         jsonb,              -- { kind: 'a2a' | 'agent_card', to_agent, caller_agent: { name, url }, context_id }: delegated agent to agent
   -- Capture (written by the assignee's browser while working)
   checklist_result jsonb,            -- [{ "met": bool, "evidence": text }] per checklist item, latest verdict
   trace          jsonb,              -- verdict timeline [{ t, activity, progress, completed, confidence }]
@@ -104,6 +105,7 @@ alter table public.tasks add column if not exists work_method text check (work_m
 alter table public.tasks add column if not exists ai_usage jsonb;
 alter table public.tasks add column if not exists integration jsonb;
 alter table public.tasks add column if not exists integration_state jsonb;
+alter table public.tasks add column if not exists source jsonb;
 alter table public.tasks add column if not exists review text check (review in ('approved', 'rejected', 'disputed'));
 alter table public.tasks add column if not exists reviews jsonb not null default '[]'::jsonb;
 alter table public.tasks add column if not exists accepted_at timestamptz;
@@ -145,12 +147,17 @@ declare
   me uuid := auth.uid();
   old_n int := jsonb_array_length(coalesce(old.reviews, '[]'::jsonb));
 begin
+  -- The A2A server (api/a2a, service role) acts for the delegator who called it: it checked the
+  -- caller's agent key first, and like the delegator it can only cancel and review.
+  if coalesce(auth.role(), '') = 'service_role' then
+    me := old.delegator_id;
+  end if;
   if new.delegator_id <> old.delegator_id or new.assignee_id <> old.assignee_id
      or new.title <> old.title or new.created_at <> old.created_at
      or new.packet is distinct from old.packet or new.transcript is distinct from old.transcript
      or new.done_when is distinct from old.done_when or new.checklist is distinct from old.checklist
      or new.estimate_min is distinct from old.estimate_min or new.calibration <> old.calibration
-     or new.integration is distinct from old.integration then
+     or new.integration is distinct from old.integration or new.source is distinct from old.source then
     raise exception 'task details cannot be changed';
   end if;
   if new.project is distinct from old.project and me <> old.delegator_id then
@@ -226,8 +233,8 @@ $$;
 create or replace function public.guard_task_insert()
 returns trigger language plpgsql as $$
 begin
-  if length(coalesce(new.integration::text, '')) > 4000 then
-    raise exception 'integration too large';
+  if length(coalesce(new.integration::text, '')) > 4000 or length(coalesce(new.source::text, '')) > 4000 then
+    raise exception 'integration or source too large';
   end if;
   new.checklist_result := null; new.trace := null; new.active_seconds := 0; new.confidence := null;
   new.low_confidence := false; new.training_opt_in := false; new.work_method := null; new.ai_usage := null; new.integration_state := null; new.review := null; new.reviews := '[]'::jsonb;
@@ -274,6 +281,48 @@ drop policy if exists "assignee can delete own frames" on public.task_frames;
 create policy "assignee can delete own frames" on public.task_frames
   for delete to authenticated
   using (exists (select 1 from public.tasks t where t.id = task_id and t.assignee_id = auth.uid()));
+
+-- ------------------------------------------------------------ agent cards
+-- Each person can publish an agent card (A2A protocol): other agents find it at
+-- /agents/<handle>/.well-known/agent-card.json and delegate tasks to its owner through /api/a2a/<handle>.
+create table if not exists public.agents (
+  owner_id    uuid primary key references public.profiles (id) on delete cascade,
+  handle      text not null unique check (handle ~ '^[a-z0-9][a-z0-9-]{1,39}$'),
+  name        text not null check (char_length(name) between 1 and 80),
+  description text check (char_length(description) <= 600),
+  skills      jsonb not null default '[]'::jsonb check (jsonb_typeof(skills) = 'array' and length(skills::text) <= 8000),
+  accepting   boolean not null default true,  -- takes delegations from other agents
+  listed      boolean not null default true,  -- shown in the site's agent directory
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+alter table public.agents enable row level security;
+
+drop policy if exists "anyone can read listed agent cards" on public.agents;
+create policy "anyone can read listed agent cards" on public.agents
+  for select using (listed or owner_id = auth.uid());
+
+drop policy if exists "owners manage their agent card" on public.agents;
+create policy "owners manage their agent card" on public.agents
+  for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
+-- Keys an owner gives their own agents to call other agents through this site. Only a hash is stored;
+-- the key itself is shown once, when it is made in the app.
+create table if not exists public.agent_keys (
+  id           uuid primary key default gen_random_uuid(),
+  owner_id     uuid not null references public.profiles (id) on delete cascade,
+  label        text check (char_length(label) <= 80),
+  key_hash     text not null unique check (key_hash ~ '^[0-9a-f]{64}$'),
+  created_at   timestamptz not null default now(),
+  last_used_at timestamptz
+);
+
+alter table public.agent_keys enable row level security;
+
+drop policy if exists "owners manage their agent keys" on public.agent_keys;
+create policy "owners manage their agent keys" on public.agent_keys
+  for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 
 -- ---------------------------------------------------------------- realtime
 -- Lets the app push "new task" / "task done" notifications instantly.

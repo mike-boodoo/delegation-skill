@@ -10,6 +10,8 @@
 //   init() -> user | null           signIn(provider | {name})     signOut()
 //   listUsers()  listTasks()  createTask(fields)  updateTask(id, patch)
 //   onChange(cb)  mode  ('supabase' | 'demo')
+//   listAgents()  getMyAgent()  saveMyAgent(fields)        agent cards (A2A), see api/_lib/a2a.js
+//   listKeys()  createKey(label) -> { key }  deleteKey(id)  agent keys (Supabase only)
 
 const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now());
@@ -113,6 +115,48 @@ class SupabaseStore {
     return data;
   }
 
+  // ------------------------------------------------ agent cards (A2A)
+  async listAgents() {
+    const { data, error } = await this.sb.from('agents').select('*').eq('listed', true).order('name');
+    if (error) throw error;
+    return data;
+  }
+
+  async getMyAgent() {
+    const { data, error } = await this.sb.from('agents').select('*').eq('owner_id', this.user.id).maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+
+  async saveMyAgent(fields) {
+    const row = { ...fields, owner_id: this.user.id, updated_at: new Date().toISOString() };
+    const { data, error } = await this.sb.from('agents').upsert(row, { onConflict: 'owner_id' }).select().single();
+    if (error) throw new Error(/agents_handle_key|duplicate/.test(error.message) ? 'That handle is taken' : error.message);
+    return data;
+  }
+
+  async listKeys() {
+    const { data, error } = await this.sb.from('agent_keys').select('id,label,created_at,last_used_at').order('created_at', { ascending: false });
+    if (error) throw error;
+    return data;
+  }
+
+  // The key is shown once; only its SHA-256 is stored.
+  async createKey(label) {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const key = 'dsk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+    const key_hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    const { data, error } = await this.sb.from('agent_keys').insert({ owner_id: this.user.id, label: label || null, key_hash }).select('id,label,created_at,last_used_at').single();
+    if (error) throw error;
+    return { ...data, key };
+  }
+
+  async deleteKey(id) {
+    const { error } = await this.sb.from('agent_keys').delete().eq('id', id);
+    if (error) throw error;
+  }
+
   subscribe() {
     this.sb
       .channel('tasks-' + this.user.id)
@@ -137,6 +181,7 @@ class SupabaseStore {
 // -------------------------------------------------------------------- Demo
 const K_USERS = 'ds_demo_users';
 const K_TASKS = 'ds_demo_tasks';
+const K_AGENTS = 'ds_demo_agents';
 const K_ME = 'ds_demo_me'; // sessionStorage: one user per tab
 const demoFrames = new Map();
 
@@ -148,7 +193,7 @@ class DemoStore {
     this.channel = 'BroadcastChannel' in window ? new BroadcastChannel('ds_demo') : null;
     if (this.channel) this.channel.onmessage = () => this.emit(false);
     window.addEventListener('storage', (e) => {
-      if (e.key === K_USERS || e.key === K_TASKS) this.emit(false);
+      if (e.key === K_USERS || e.key === K_TASKS || e.key === K_AGENTS) this.emit(false);
     });
   }
 
@@ -226,6 +271,7 @@ class DemoStore {
       estimate_min: null,
       calibration: false,
       integration: null,
+      source: null,
       ...fields,
       // Like the database's insert guard: results, labels and timing never come from the client.
       activity: null,
@@ -280,6 +326,37 @@ class DemoStore {
   async listFrames(taskId) {
     return (demoFrames.get(taskId) || []).filter(Boolean);
   }
+
+  // Agent cards in demo mode live in this browser, so agents on this site can be tried between tabs.
+  // There are no keys: outside agents need the Supabase backend.
+  async listAgents() {
+    return this.read(K_AGENTS).filter((a) => a.listed);
+  }
+
+  async getMyAgent() {
+    return this.read(K_AGENTS).find((a) => a.owner_id === this.user.id) || null;
+  }
+
+  async saveMyAgent(fields) {
+    const agents = this.read(K_AGENTS);
+    if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(fields.handle || '')) throw new Error('Handle: 2–40 lowercase letters, digits or dashes');
+    if (agents.some((a) => a.handle === fields.handle && a.owner_id !== this.user.id)) throw new Error('That handle is taken');
+    const now = new Date().toISOString();
+    const old = agents.find((a) => a.owner_id === this.user.id);
+    const row = { accepting: true, listed: true, skills: [], created_at: now, ...old, ...fields, owner_id: this.user.id, updated_at: now };
+    this.write(K_AGENTS, [row, ...agents.filter((a) => a.owner_id !== this.user.id)]);
+    return row;
+  }
+
+  async listKeys() {
+    return [];
+  }
+
+  async createKey() {
+    throw new Error('Agent keys need the Supabase backend (app/config.js)');
+  }
+
+  async deleteKey() {}
 
   // Sample history so the Board's velocity charts have something to show in demo mode.
   async addSampleTasks(rows) {

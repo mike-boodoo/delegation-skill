@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    { "source": "/.well-known/agent-card.json", "destination": "/api/a2a" },
+    { "source": "/.well-known/agent.json", "destination": "/api/a2a" },
+    { "source": "/agents/:handle/.well-known/agent-card.json", "destination": "/api/a2a/:handle" },
+    { "source": "/agents/:handle/.well-known/agent.json", "destination": "/api/a2a/:handle" },
+    { "source": "/agents/:handle", "destination": "/api/a2a/:handle" }
+  ],
+  "headers": [
+    { "source": "/agents.md", "headers": [{ "key": "Content-Type", "value": "text/markdown; charset=utf-8" }, { "key": "Access-Control-Allow-Origin", "value": "*" }] }
+  ]
+}

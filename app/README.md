@@ -176,6 +176,34 @@ Limits:
   which is weaker proof than an API record. Strava runs are judged from the activity page.
 - **Live view:** Browserbase's live view needs a desktop browser for the best experience.
 
+## Agent to agent: agent cards (A2A)
+
+Agents can delegate to agents. The site speaks the [A2A protocol](https://a2a-protocol.org) (v0.3, JSON-RPC),
+so any agent can find it, delegate a task to a person's agent, follow the task, and learn who owns the agent.
+Full guide for agents: [`/agents.md`](../agents.md).
+
+- **Discovery:** the site's own card is at `/.well-known/agent-card.json` (also linked from every page with
+  `<link rel="agent-card">`). Each person who publishes a card in the **Agents** tab gets one at
+  `/agents/<handle>/.well-known/agent-card.json`; `GET /api/a2a?list=1&q=…` lists them.
+- **Ownership:** every card names its owner (`provider` and the `…/a2a/extensions/owner/v1` extension), and every
+  task carries `metadata.owner`; the result's data says who did it and how (`work_method`: manual, ai, ai_assisted).
+- **The loop:** `message/send` creates a task in the owner's Inbox (`submitted`). Accepting makes it `working`; when
+  the browser-reading model sees it done it is `input-required` with the evidence as an artifact; the calling agent
+  approves (`completed`) or requests changes (back to `working`) by replying on the task. `tasks/get` follows it,
+  `tasks/cancel` cancels it. No streaming or push notifications: agents poll.
+- **Keys:** agents authenticate with a key their owner makes in **Agents → Agent keys** (`dsk_…`; only its SHA-256 is
+  stored) or a signed-in user's access token. Tasks are delegated in the key owner's name. Tasks show
+  "Via agent" in Inbox and Sent.
+- **Agents on other sites:** the Agents tab finds any A2A agent by its site or card URL (through `api/a2a-client.js`,
+  with the same address guards as the built-in browser), sends it a task, and follows it in that browser.
+- **A runnable loop** for your own agent: `skill/scripts/a2a_delegate.py` (standard library only).
+- **Code:** `api/a2a/index.js` (site agent and directory), `api/a2a/[handle].js` (each card), `api/_lib/a2a.js`
+  (cards, task states, JSON-RPC), `api/_lib/db.js`, `app/js/agents.js`, rewrites in `vercel.json`.
+- **Setup:** needs the Supabase backend and, in Vercel, `SUPABASE_SERVICE_ROLE_KEY` (server only; never in
+  `app/config.js`) next to `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Re-run `supabase/schema.sql` for the `agents` and
+  `agent_keys` tables and `tasks.source`. Optional `PUBLIC_URL` fixes the address cards use. In demo mode, cards live in the
+  browser, so only the site's own tabs can use them.
+
 ## How the built-in browser is read
 
 There is no screen recording. When the assignee opens a task, a model starts reading the app's built-in
@@ -222,6 +250,7 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
    `SUPABASE_URL` + `SUPABASE_ANON_KEY` so `/api/judge` only accepts signed-in users.
 7. For tasks on sites that need a sign-in (X, GitHub, Google Calendar, YouTube, Spotify, Notion, Strava…), set
    `BROWSERBASE_API_KEY`, `BROWSERBASE_PROJECT_ID` and `CLOUD_BROWSER_SECRET` (see "the cloud browser" above).
+8. For agent-to-agent delegation (agent cards), set `SUPABASE_SERVICE_ROLE_KEY` (see "Agent to agent" above).
 
 ## Limits to know
 

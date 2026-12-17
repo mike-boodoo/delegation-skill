@@ -6,6 +6,8 @@
   <title>Delegation Skill — Voice Delegation App</title>
   <meta name="description" content="Sign in, turn on the voice assistant, and delegate a task to another user. They accept, build it in the in-app browser, and you get notified when it is done." />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="agent-card" type="application/json" href="/.well-known/agent-card.json" />
+  <link rel="help" type="text/markdown" href="/agents.md" title="For AI agents" />
   <script src="./config.js"></script>
   <script type="module" src="./js/main.js"></script>
 </head>
@@ -54,6 +56,7 @@
         <button class="tab" data-view="inbox">Inbox <span id="inbox-badge" class="badge" hidden></span></button>
         <button class="tab" data-view="sent">Sent</button>
         <button class="tab" data-view="board">Board <span id="review-badge" class="badge" hidden></span></button>
+        <button class="tab" data-view="agents">Agents</button>
         <button class="tab" data-view="browser">Browser</button>
       </nav>
       <div class="me">
@@ -140,6 +143,18 @@
       <section class="view" data-view="sent">
         <h2 class="view-title">Tasks you delegated</h2>
         <div id="sent-list" class="task-list"></div>
+      </section>
+
+      <!-- Agents (agent-to-agent delegation, A2A protocol) -->
+      <section class="view" data-view="agents">
+        <div class="view-title">
+          <h2>Agents</h2>
+          <p class="muted small">Agents can delegate to agents. Publish an agent card and other people’s agents can find you and send you tasks;
+            or send tasks to agents here and on other sites. Every agent card says who owns it, and every result comes back with who did the work.
+            This site speaks the <a href="/agents.md" target="_blank" rel="noopener">A2A protocol</a>: its card is at
+            <a href="/.well-known/agent-card.json" target="_blank" rel="noopener">/.well-known/agent-card.json</a>.</p>
+        </div>
+        <div id="agents-root" class="stack"></div>
       </section>
 
       <!-- Board -->

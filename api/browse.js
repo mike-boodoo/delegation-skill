@@ -13,44 +13,14 @@
 // Guards: http(s) only, standard ports, no private/loopback/link-local addresses
 // (checked again on every redirect), 5 redirects, 4 MB, 15 s.
 
-import { lookup } from 'node:dns/promises';
-import net from 'node:net';
 import { isSignedIn } from './_lib/auth.js';
+import { checkUrl } from './_lib/net-guard.js';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 15000;
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-
-function isPrivate(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  const v = ip.toLowerCase();
-  if (v.startsWith('::ffff:')) return isPrivate(v.slice(7));
-  return v === '::' || v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80');
-}
-
-async function checkUrl(raw) {
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw Object.assign(new Error('Not a valid address'), { status: 400 });
-  }
-  if (!/^https?:$/.test(u.protocol)) throw Object.assign(new Error('Only http and https pages'), { status: 400 });
-  if (u.port && !['80', '443', '8080', '8443'].includes(u.port)) {
-    throw Object.assign(new Error('That port is not allowed'), { status: 400 });
-  }
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  const addrs = net.isIP(host) ? [{ address: host }] : await lookup(host, { all: true }).catch(() => []);
-  if (!addrs.length) throw Object.assign(new Error('Site not found'), { status: 404 });
-  if (!process.env.BROWSE_ALLOW_PRIVATE && addrs.some((a) => isPrivate(a.address))) throw Object.assign(new Error('Private addresses are not allowed'), { status: 400 });
-  return u;
-}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });

@@ -6,6 +6,7 @@ import { BrowserWatcher, ScreenWatcher } from './watcher.js';
 import { BrowserAgent } from './agent.js';
 import { findKnownTask, popularTasks } from './catalog.js';
 import { setupIdeas } from './ideas.js';
+import { setupAgents } from './agents.js';
 import { CloudBrowser } from './cloud-browser.js';
 import { PROVIDERS, integrationTaskById } from './integrations.js';
 import { draftSpec, specFieldsHtml, readSpecFields, localSpec } from './spec.js';
@@ -32,7 +33,7 @@ const state = {
   judge: null,
   board: null,
 };
-const VIEWS = ['assistant', 'ideas', 'inbox', 'sent', 'board', 'browser'];
+const VIEWS = ['assistant', 'ideas', 'inbox', 'sent', 'board', 'agents', 'browser'];
 const config = window.DELEGATION_CONFIG || {};
 
 // ------------------------------------------------------------------ boot
@@ -120,6 +121,19 @@ function showApp() {
     projects,
     lastProject: () => state.lastProject,
   });
+  state.agents = setupAgents({
+    store,
+    user: () => state.user,
+    users: () => state.users,
+    view: () => state.view,
+    delegate,
+    toast,
+    openModal,
+    closeModal,
+    esc,
+    avatar,
+    accessToken: () => store.accessToken(),
+  });
   state.board = setupBoard({
     store,
     tasks: () => state.tasks,
@@ -143,6 +157,7 @@ function switchView(view) {
   history.replaceState(null, '', '#' + view);
   if (view === 'browser') renderBrowser();
   if (view === 'board') state.board.render();
+  if (view === 'agents') state.agents.render().catch((e) => toast('Couldn’t load agents', e.message));
 }
 
 // --------------------------------------------------------------- data
@@ -159,6 +174,7 @@ async function refresh() {
   $('#review-badge').textContent = toReview;
   if (state.view === 'browser') renderTaskBar();
   if (state.view === 'board') state.board.render();
+  if (state.view === 'agents') state.agents.refresh().catch(() => {});
   if (!$('#modal').hidden && state.openTaskId) showEvidence(state.tasks.find((t) => t.id === state.openTaskId), true);
 }
 
@@ -372,7 +388,7 @@ async function sendDraft() {
 }
 
 // Creates a task for another user (from the voice assistant or the Ideas tab).
-async function delegate({ assignee, title, doneWhen, transcript, checklist = [], project = null, estimate_min = null, calibration = false, integration = null }) {
+async function delegate({ assignee, title, doneWhen, transcript, checklist = [], project = null, estimate_min = null, calibration = false, integration = null, source = null }) {
   const id = store.newId();
   if (project) state.lastProject = project;
   return store.createTask({
@@ -386,6 +402,7 @@ async function delegate({ assignee, title, doneWhen, transcript, checklist = [],
     estimate_min,
     calibration,
     integration,
+    source,
     packet: buildPacket({ id, task: title, doneWhen, checklist, calibration, delegator: state.user, assignee, transcript }),
   });
 }
@@ -483,6 +500,7 @@ function taskCard(t, side) {
         ${t.project ? `<span class="flag">${esc(t.project)}</span>` : ''}
         ${t.estimate_min ? `<span class="flag">est ${fmtMin(t.estimate_min)}</span>` : ''}
         ${t.active_seconds ? `<span class="flag">${fmtMin(t.active_seconds / 60)} active</span>` : ''}
+        ${viaAgent(t)}
         ${t.calibration ? '<span class="flag flag-cal">Calibration: fake it</span>' : ''}
         ${t.low_confidence && t.status === 'completed' ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
         ${t.status === 'completed' ? methodBadge(t) : ''}
@@ -500,6 +518,16 @@ function taskCard(t, side) {
       ${t.status === 'completed' && t.evidence ? `<div class="small muted">Model: ${esc(t.evidence)}</div>` : ''}
       <div class="row">${actions.join('')}</div>
     </article>`;
+}
+
+// Tasks that came agent to agent: from another site's agent (A2A) or through someone's agent card here.
+function viaAgent(t) {
+  const s = t.source;
+  if (!s || typeof s !== 'object') return '';
+  const from = s.caller_agent?.name ? ` from ${s.caller_agent.name}` : '';
+  const to = s.to_agent ? ` to @${s.to_agent}` : '';
+  const words = s.kind === 'a2a' ? `Via agent${from}${to}` : `Via agent card${to}`;
+  return `<span class="flag flag-agent" title="Delegated agent to agent">${esc(words)}</span>`;
 }
 
 function renderInbox() {

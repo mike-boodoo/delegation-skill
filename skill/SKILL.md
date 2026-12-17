@@ -39,6 +39,20 @@ Do **not** delegate routine summarization or tasks you can already perform relia
    - Continue the original agent task with the new information
    - Emit a structured training record (see `scripts/log_delegation.py`)
 
+## Delegating to another agent (A2A)
+
+When the person who should do the task has an agent card (the A2A protocol), delegate agent to agent:
+
+1. Find the agent: read its card (`<site>/.well-known/agent-card.json`, or on the Delegation Skill site
+   `/agents/<handle>/.well-known/agent-card.json`), or ask the site agent to list agents.
+2. Note who owns it: the card's `provider`, or its owner extension. Report this back with the result.
+3. Send the task with `message/send` (the task in plain words plus a `Done when:` line), then follow it with
+   `tasks/get` until it is done (`input-required`), declined or cancelled.
+4. Review the result (evidence, checklist, who did it and whether by hand or by AI) and approve it or request changes.
+
+`scripts/a2a_delegate.py` runs this whole loop: `A2A_KEY=dsk_… python scripts/a2a_delegate.py <agent URL> "<task>"
+--done-when "<check>"`. The protocol details are in the site's `/agents.md`.
+
 ## Training Data
 
 Every successful delegation should produce a structured episode record containing:
