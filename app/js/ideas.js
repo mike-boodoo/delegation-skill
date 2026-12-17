@@ -6,19 +6,20 @@
 //   General  broad work across coding, data, design, writing, research…
 
 import { specFieldsHtml, readSpecFields, checklistFromDone } from './spec.js';
-import { CATEGORIES, LEVELS, TOPICS } from './catalog.js';
+import { CATEGORIES, LEVELS, TOPICS, POPULAR, CATALOG } from './catalog.js';
 import { parseMemory, buildProfile, loadProfile, saveProfile, clearProfile, recommend } from './memory.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const KIND_LABEL = { niche: 'For you', known: 'Known', general: 'General' };
+const popularRank = (x) => (x.id ? POPULAR.indexOf(x.id) : -1);
 
 const MEMORY_PROMPT = 'Tell me everything you know about me: my job, projects, skills, tools I use, hobbies and goals. Use a bulleted list.';
 
 export function setupIdeas(ctx) {
   const { esc } = ctx;
-  const ui = { kind: 'all', cat: 'all', level: 'all', q: '' };
+  const ui = { kind: 'popular', cat: 'all', level: 'all', q: '' };
   let profile = loadProfile(ctx.user().id);
   let aiConfigured = false;
 
@@ -190,6 +191,7 @@ export function setupIdeas(ctx) {
   function renderGrid() {
     const all = recommend(profile);
     const passes = (x, ignoreCat) => {
+      if (ui.kind === 'popular' && popularRank(x) < 0) return false;
       if (ui.kind === 'niche' && !(x.kind === 'niche' || x.score > 0)) return false;
       if (ui.kind === 'known' && x.kind !== 'known') return false;
       if (ui.kind === 'general' && x.kind !== 'general') return false;
@@ -221,7 +223,8 @@ export function setupIdeas(ctx) {
         seen[x.cat] = (seen[x.cat] || 0) + 1;
         return { x, rank: seen[x.cat] };
       })
-      .sort((a, b) => b.x.score - a.x.score || a.rank - b.rank || catOrder.indexOf(a.x.cat) - catOrder.indexOf(b.x.cat))
+      .sort((a, b) => (ui.kind === 'popular' ? popularRank(a.x) - popularRank(b.x) : 0) ||
+        b.x.score - a.x.score || a.rank - b.rank || catOrder.indexOf(a.x.cat) - catOrder.indexOf(b.x.cat))
       .map((r) => r.x);
 
     $('#ideas-count').textContent = `${list.length} task${list.length === 1 ? '' : 's'}`;
@@ -234,7 +237,7 @@ export function setupIdeas(ctx) {
     $('#ideas-grid').innerHTML = list.map((x, i) => `
       <article class="card idea kind-${x.kind}">
         <div class="idea-meta small">
-          <span class="badge-kind">${x.ai ? 'For you · Claude' : KIND_LABEL[x.kind]}</span>
+          <span class="badge-kind">${x.ai ? 'For you · Claude' : popularRank(x) >= 0 ? 'Popular' : KIND_LABEL[x.kind]}</span>
           <span class="muted">${esc(CATEGORIES[x.cat] || '')}${x.sub ? ` · ${esc(x.sub)}` : ''}</span>
         </div>
         <h3>${esc(x.title)}</h3>
@@ -337,6 +340,14 @@ export function setupIdeas(ctx) {
   }
 
   render();
+  // Open the delegate form for a catalog task, e.g. from a link on the landing page.
+  return {
+    delegateById(id) {
+      const task = CATALOG.find((x) => x.id === id);
+      if (task) openDelegate(task);
+      return Boolean(task);
+    },
+  };
 }
 
 function formatMinutes(min) {

@@ -77,6 +77,31 @@
     </div>
   </header>
 
+  <!-- Popular tasks (from the app's catalog, app/js/catalog.js) -->
+  <section id="popular" class="max-w-5xl mx-auto px-6 py-12">
+    <div class="text-center mb-10">
+      <h2 class="text-3xl font-bold mb-3">Popular tasks to delegate</h2>
+      <p class="text-zinc-400 max-w-2xl mx-auto">Pick one and send it to someone. They can do it by hand or have the AI agent do it in the
+        app’s browser; a model checks the result against what “done” looks like, and you see which way it was done.</p>
+    </div>
+    <div id="popular-grid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    <div class="text-center mt-8">
+      <a href="/app/#ideas" class="text-violet-300 hover:text-white transition">See all tasks →</a>
+    </div>
+  </section>
+  <script type="module">
+    import { popularTasks, CATEGORIES } from '/app/js/catalog.js';
+    const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const mins = (m) => (m < 60 ? `${m} min` : `${+(m / 60).toFixed(1)} h`);
+    document.getElementById('popular-grid').innerHTML = popularTasks().map((t) => `
+      <a href="/app/#ideas/${encodeURIComponent(t.id)}" class="card rounded-2xl p-5 flex flex-col gap-2 hover:border-violet-500/50 transition">
+        <div class="text-xs text-violet-300">${esc(CATEGORIES[t.cat] || '')} · ~${mins(t.min)}</div>
+        <div class="font-semibold">${esc(t.title)}</div>
+        <div class="text-sm text-zinc-400"><span class="text-zinc-500">Done when:</span> ${esc(t.done)}</div>
+        <div class="text-sm text-violet-300 mt-auto pt-2">Delegate this →</div>
+      </a>`).join('');
+  </script>
+
   <!-- Problem -->
   <section class="max-w-5xl mx-auto px-6 py-16">
     <div class="grid md:grid-cols-2 gap-8">

@@ -785,6 +785,16 @@ export const TOPICS = [
     ] },
 ];
 
+// The most commonly delegated tasks, shown first in the app and on the landing page.
+export const POPULAR = [
+  'todo-app', 'resume', 'monthly-budget', 'event-flyer', 'trip-itinerary', 'press-release',
+  'meal-plan', 'slide-deck', 'job-description', 'portfolio-site', 'lesson-plan', 'invoice-template',
+];
+
+export function popularTasks() {
+  return POPULAR.map((id) => CATALOG.find((x) => x.id === id)).filter(Boolean);
+}
+
 // Map a free-text task (e.g. from voice) to a known catalog task, to reuse its "done" criteria.
 export function findKnownTask(text) {
   const norm = String(text || '').toLowerCase().replace(/\bto[\s-]?do\b/g, 'to-do');

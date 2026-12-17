@@ -312,6 +312,8 @@ export function labeledRow(t, frames = [], userById = () => null) {
       evidence: t.evidence || null,
     },
     active_seconds: t.active_seconds || 0,
+    work_method: t.work_method || null, // manual | ai | ai_assisted
+    ai_usage: t.ai_usage || null,
     timing: { created: t.created_at, accepted: t.accepted_at, completed: t.completed_at, reviewed: t.reviewed_at },
     trace: t.trace || [],
     evidence_image: t.evidence_image || null,

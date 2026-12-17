@@ -83,6 +83,10 @@
               <input id="typed-input" placeholder="Or type: I want Alex to make a to-do app" autocomplete="off" />
               <button class="btn btn-primary" type="submit">Send</button>
             </form>
+            <div class="popular">
+              <span class="muted small">Popular tasks to delegate:</span>
+              <div id="popular-chips" class="popular-chips"></div>
+            </div>
             <p id="no-speech" class="muted small" hidden>Speech recognition isn’t available in this browser (try Chrome, Edge or Safari). Typed commands work everywhere.</p>
           </div>
 
@@ -106,7 +110,8 @@
         <div id="memory-card" class="card memory"></div>
         <div class="filters">
           <div class="seg" role="group" aria-label="Kind">
-            <button class="active" data-kind="all">All</button>
+            <button class="active" data-kind="popular">Popular</button>
+            <button data-kind="all">All</button>
             <button data-kind="niche">For you</button>
             <button data-kind="known">Known</button>
             <button data-kind="general">General</button>
@@ -170,7 +175,17 @@
               <input id="url" spellcheck="false" autocomplete="off" />
               <button type="submit" class="btn btn-sm">Go</button>
               <button type="button" id="nav-external" class="btn btn-ghost btn-sm" title="Open in a new tab">↗</button>
+              <button type="button" id="page-codepen" class="btn btn-ghost btn-sm" title="Send this page to CodePen" hidden>CodePen ↗</button>
             </form>
+            <form id="agent-form" class="agent">
+              <span class="agent-badge">AI agent</span>
+              <input id="agent-prompt" autocomplete="off"
+                placeholder="Tell the AI what to do on this page or any site — e.g. “make a to-do app”, “fill in this form”, “find 3 venues”" />
+              <button id="agent-run" class="btn btn-primary btn-sm">Run</button>
+              <button type="button" id="agent-stop" class="btn btn-sm" hidden>Stop</button>
+            </form>
+            <div id="agent-log" class="agent-log small" hidden></div>
+            <div id="agent-usage" class="agent-usage small muted"></div>
             <div id="viewport" class="viewport"></div>
           </div>
 

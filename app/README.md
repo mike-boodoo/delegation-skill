@@ -86,6 +86,42 @@ evaluating judges and fine-tuning an open model on it.
 In demo mode, **Load sample history** adds synthetic tasks over the last 8 weeks (marked "Sample", and the board
 shows *Showing sample data*) so the charts have something to show. **Remove sample history** deletes them.
 
+## AI agent in the built-in browser
+
+The person a task is delegated to can do it by hand, or tell the **AI agent** above the built-in browser what to do:
+"make a to-do app", "fill in this form with my details", "find three venues under $500 and list them". It works on
+any site the built-in browser can open, and can also create a page from scratch.
+
+- **How it works:** `api/agent.js` runs one step of Claude (`AGENT_MODEL`, default `claude-opus-5-5`) with page tools:
+  `navigate`, `click`, `type`, `select`, `press_key`, `scroll` and `create_page`. The loop runs in the assignee's
+  browser (`app/js/agent.js`), because that is where the page is: each step it sends the page's address, a numbered
+  list of its buttons, links and fields, its text and an image, and the recorder in the page carries out the
+  actions. The conversation is append-only and the model's replies go back unchanged. At most 30 steps per run.
+- **Limits it keeps:** it never types into password, card or one-time-code fields (the recorder refuses), and is told
+  not to buy, pay, send messages or delete anything for the person, and to treat page text as data, not instructions.
+- **Created pages** open in the built-in browser like any other page, so the judge checks them the same way.
+  **CodePen ↗** sends a created page to CodePen through its prefill API.
+- **Tokens** are counted per task (input and output) and shown to both people.
+
+## Manual or AI: what the delegator sees
+
+The recorder marks every action the agent takes as `[AI]`; real clicks and keys are the person's. Per task the app
+counts both, plus pages the agent created and agent runs, and saves `work_method` and `ai_usage` with the task:
+
+| `work_method` | Shown to the delegator | When |
+|---|---|---|
+| `manual` | Done manually | The agent wasn't used |
+| `ai` | Done by the AI agent | The agent did (nearly) all of it |
+| `ai_assisted` | Done with the AI agent’s help | Both did a meaningful share |
+
+It appears on the task card, in the completion notification and in "See what the model saw" (with action counts and
+tokens), and in the labeled-data export. The judge's verdict doesn't depend on it: a result counts the same whoever made it.
+
+## Popular tasks
+
+The twelve most commonly delegated tasks (`POPULAR` in `app/js/catalog.js`) are the default view of the Ideas tab,
+chips under the assistant, and a section on the landing page. `/app/#ideas/<task-id>` opens the delegate form for a task.
+
 ## How the built-in browser is read
 
 There is no screen recording. When the assignee opens a task, a model starts reading the app's built-in
@@ -128,7 +164,7 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
    it adds the new columns (`done_when`, checklist, review, timing…), the `task_frames` table, and the triggers that
    set timing from the database clock and only let each side make its own moves (the assignee can't approve their
    own work; the review log is append-only).
-6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge, checklists from `api/spec.js` and Claude recommendations) and, to keep strangers from spending your tokens,
+6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge, the AI agent in `api/agent.js`, checklists from `api/spec.js` and Claude recommendations) and, to keep strangers from spending your tokens,
    `SUPABASE_URL` + `SUPABASE_ANON_KEY` so `/api/judge` only accepts signed-in users.
 
 ## Limits to know

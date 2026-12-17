@@ -237,6 +237,8 @@ class DemoStore {
       confidence: null,
       low_confidence: false,
       training_opt_in: false,
+      work_method: null,
+      ai_usage: null,
       review: null,
       reviews: [],
       accepted_at: null,

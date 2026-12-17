@@ -96,7 +96,7 @@ export class BrowserWatcher {
     return [
       `Title: ${s.title || '(none)'}`,
       `Address: ${s.url}`,
-      this.pending.length ? `Recent activity (oldest first):\n${this.pending.join('\n')}` : 'Recent activity: none',
+      this.pending.length ? `Recent activity (oldest first; lines marked [AI] were done by the person's AI agent, the rest by the person):\n${this.pending.join('\n')}` : 'Recent activity: none',
       s.fields?.length ? `Form fields:\n${s.fields.join('\n')}` : '',
       `Visible page text:\n${s.text || '(empty)'}`,
     ].filter(Boolean).join('\n\n').slice(0, 12000);

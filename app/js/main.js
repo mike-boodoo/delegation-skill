@@ -3,7 +3,8 @@ import { parseDelegation, parseYesNo, buildPacket } from './intent.js';
 import { Listener, speak, speechSupported } from './voice.js';
 import { createJudge } from './judge.js';
 import { BrowserWatcher, ScreenWatcher } from './watcher.js';
-import { findKnownTask } from './catalog.js';
+import { BrowserAgent } from './agent.js';
+import { findKnownTask, popularTasks } from './catalog.js';
 import { setupIdeas } from './ideas.js';
 import { draftSpec, specFieldsHtml, readSpecFields, localSpec } from './spec.js';
 import { setupBoard, fmtMin } from './board.js';
@@ -46,8 +47,17 @@ async function boot() {
   showApp();
   store.onChange(refresh);
   await refresh();
-  const fromHash = location.hash.slice(1);
+  renderPopular();
+  // #ideas/<task-id> (from the landing page) opens the delegate form for that task.
+  const [fromHash, taskId] = location.hash.slice(1).split('/');
   switchView(VIEWS.includes(fromHash) ? fromHash : 'assistant');
+  if (fromHash === 'ideas' && taskId) state.ideas.delegateById(decodeURIComponent(taskId));
+}
+
+function renderPopular() {
+  $('#popular-chips').innerHTML = popularTasks()
+    .map((x) => `<button class="popular-chip" data-popular="${esc(x.id)}" title="${esc(x.done)}">${esc(x.title)}</button>`).join('');
+  $$('[data-popular]').forEach((b) => (b.onclick = () => state.ideas.delegateById(b.dataset.popular)));
 }
 
 function showAuth() {
@@ -89,7 +99,7 @@ function showApp() {
   setupAssistant();
   setupBrowser();
   setupModal();
-  setupIdeas({
+  state.ideas = setupIdeas({
     user: () => state.user,
     users: () => state.users,
     delegate,
@@ -165,7 +175,9 @@ function notifyChanges(tasks) {
       if (t.status === 'declined') notify(`${who} declined`, t.title, `${who} declined: ${t.title}.`, 'sent');
       if (t.status === 'completed') {
         const how = t.calibration ? ' (calibration)' : t.low_confidence ? ' — low confidence, check carefully' : '';
-        notify(`✅ ${who} finished${how}`, t.title, `${who} finished: ${t.title}. It’s ready for your review.`, 'sent', t.id);
+        const by = METHOD_WORDS[t.work_method] || '';
+        notify(`✅ ${who} finished${how}`, `${t.title}${by ? ` · ${by}` : ''}`,
+          `${who} finished: ${t.title}${by ? `, ${by.toLowerCase()}` : ''}. It’s ready for your review.`, 'sent', t.id);
       }
     } else if (t.assignee_id === me && t.status === 'cancelled') {
       notify('Task cancelled', t.title, null, 'inbox');
@@ -464,6 +476,7 @@ function taskCard(t, side) {
         ${t.active_seconds ? `<span class="flag">${fmtMin(t.active_seconds / 60)} active</span>` : ''}
         ${t.calibration ? '<span class="flag flag-cal">Calibration: fake it</span>' : ''}
         ${t.low_confidence && t.status === 'completed' ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
+        ${t.status === 'completed' ? methodBadge(t) : ''}
       </div>
       ${t.transcript ? `<blockquote>“${esc(t.transcript)}”</blockquote>` : ''}
       ${t.done_when && !(t.checklist || []).length ? `<div class="small"><span class="muted">Done when:</span> ${esc(t.done_when)}</div>` : ''}
@@ -598,7 +611,8 @@ function startWork(t) {
 // frame (no allow-same-origin, so a page can't reach the app) with a recorder added
 // (browser-recorder.js). The recorder reports what happens on the page by postMessage, and
 // the BrowserWatcher turns that into observations for the judge: no screen-recording prompt.
-const browserState = { url: 'about:home', loaded: null, frame: null, seq: 0, loadSeq: 0 };
+const browserState = { url: 'about:home', loaded: null, frame: null, seq: 0, loadSeq: 0, loading: null, page: null };
+const actWaits = new Map();
 const snapshotWaits = new Map();
 let recorderSource;
 
@@ -621,6 +635,7 @@ function setupBrowser() {
   };
   $('#watch-fake-done').onclick = finishCalibration;
   window.addEventListener('message', onRecorderMessage);
+  setupAgent();
 }
 
 function onRecorderMessage(e) {
@@ -629,7 +644,13 @@ function onRecorderMessage(e) {
   const d = e.data;
   if (d.type === 'dc-nav' && typeof d.url === 'string') navigate(d.url);
   else if (d.type === 'dc-note') toast('Built-in browser', String(d.text || '').slice(0, 200));
-  else if (d.type === 'dc-activity') state.watcher?.nudge?.();
+  else if (d.type === 'dc-activity') {
+    state.watcher?.nudge?.();
+    if (d.counts) countWork(d.by === 'ai' ? 'ai' : 'person');
+  } else if (d.type === 'dc-act') {
+    actWaits.get(d.id)?.(d);
+    actWaits.delete(d.id);
+  }
   else if (d.type === 'dc-snapshot') {
     snapshotWaits.get(d.id)?.(d);
     snapshotWaits.delete(d.id);
@@ -637,17 +658,165 @@ function onRecorderMessage(e) {
 }
 
 // Ask the recorder on the current page for its report. Null when no recorded page is open.
-function browserSnapshot({ image = false, force = false } = {}) {
+function browserSnapshot({ image = false, force = false, elements = false } = {}) {
   const f = browserState.frame;
-  if (!f?.contentWindow || !browserState.loaded?.startsWith('http')) return Promise.resolve(null);
+  if (!f?.contentWindow) return Promise.resolve(null);
   const id = ++browserState.seq;
   return new Promise((resolve) => {
     snapshotWaits.set(id, resolve);
     setTimeout(() => {
       if (snapshotWaits.delete(id)) resolve(null);
     }, image ? 10000 : 3000);
-    f.contentWindow.postMessage({ type: 'dc-snapshot', id, image, force }, '*');
+    f.contentWindow.postMessage({ type: 'dc-snapshot', id, image, force, elements }, '*');
   });
+}
+
+// ------------------------------------------------- who did the work: person or AI agent
+// Counted per task while it is being worked on, and saved with the task, so the delegator
+// sees whether it was done by hand, by the AI agent, or both (see workMethod).
+function workFor(t) {
+  state.work ||= {};
+  return (state.work[t.id] ||= { person: 0, ai: 0, pages: 0, runs: 0, input_tokens: 0, output_tokens: 0, model: null, ...(t.ai_usage || {}) });
+}
+
+function countWork(kind, usage, model) {
+  const t = activeTask();
+  if (!t) return;
+  const w = workFor(t);
+  if (kind === 'person' || kind === 'ai') w[kind]++;
+  else if (kind === 'page') w.pages++;
+  else if (kind === 'run') w.runs++;
+  else if (kind === 'tokens') {
+    w.input_tokens += usage?.input_tokens || 0;
+    w.output_tokens += usage?.output_tokens || 0;
+    w.model = model || w.model;
+  }
+}
+
+// manual: the person did it all · ai: the agent did (nearly) all of it · ai_assisted: both
+function workMethod(w) {
+  const ai = w.ai + w.pages * 5;
+  if (!ai && !w.runs) return 'manual';
+  return w.person <= Math.max(2, ai * 0.15) ? 'ai' : 'ai_assisted';
+}
+
+function workPatch(t) {
+  const w = workFor(t);
+  return { work_method: workMethod(w), ai_usage: { ...w } };
+}
+
+// -------------------------------------------------------------------- AI agent
+function setupAgent() {
+  const agent = new BrowserAgent({
+    endpoint: config.agentEndpoint || '/api/agent',
+    getToken: () => store.accessToken(),
+    browser: {
+      observe: () => browserSnapshot({ image: true, force: true, elements: true }),
+      act: browserAct,
+      navigate: async (url) => {
+        if (!/^https?:\/\//i.test(url)) return { ok: false, note: 'Give a full http(s) address' };
+        await navigate(url);
+        return browserState.frame
+          ? { ok: true, note: `Opened ${browserState.url}` }
+          : { ok: false, note: $('#viewport').innerText.slice(0, 200) };
+      },
+      createPage: showCreatedPage,
+    },
+    onLog: agentLog,
+    onUsage: (usage, model) => countWork('tokens', usage, model),
+  });
+  state.agent = agent;
+  $('#agent-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const request = $('#agent-prompt').value.trim();
+    if (!request || agent.running) return;
+    const t = activeTask();
+    $('#agent-log').hidden = false;
+    $('#agent-log').innerHTML = '';
+    agentLog({ kind: 'you', text: request });
+    $('#agent-run').hidden = true;
+    $('#agent-stop').hidden = false;
+    $('#agent-prompt').value = '';
+    countWork('run');
+    try {
+      const said = await agent.run(request, t ? { task: t.title, doneWhen: t.done_when, checklist: t.checklist || [] } : {});
+      if (said !== state.agentLastSaid) agentLog({ kind: 'done', text: said });
+    } catch (err) {
+      agentLog({ kind: 'error', text: err.message });
+    } finally {
+      $('#agent-run').hidden = false;
+      $('#agent-stop').hidden = true;
+      $('.agent-thinking')?.remove();
+      const w = t && workFor(t);
+      if (w) $('#agent-usage').textContent = `AI agent on this task: ${w.runs} run${w.runs === 1 ? '' : 's'}, ${(w.input_tokens + w.output_tokens).toLocaleString()} tokens`;
+      if (t && activeTask()?.id === t.id) store.updateTask(t.id, workPatch(t)).catch(() => {});
+    }
+  };
+  $('#agent-stop').onclick = () => agent.stop();
+  $('#page-codepen').onclick = () => openInCodePen(browserState.page);
+}
+
+const TOOL_WORDS = {
+  navigate: (i) => `Opening ${i.url}`,
+  click: (i) => `Clicking [${i.ref}]`,
+  type: (i) => `Typing “${String(i.text).slice(0, 60)}” into [${i.ref}]${i.submit ? ' and pressing Enter' : ''}`,
+  select: (i) => `Choosing “${i.value}” in [${i.ref}]`,
+  press_key: (i) => `Pressing ${i.key}`,
+  scroll: (i) => `Scrolling ${i.direction}`,
+  create_page: (i) => `Creating a page: ${i.title}`,
+};
+
+function agentLog(e) {
+  const log = $('#agent-log');
+  $('.agent-thinking', log)?.remove();
+  if (e.kind === 'thinking') {
+    log.insertAdjacentHTML('beforeend', '<div class="agent-thinking muted">Thinking…</div>');
+  } else {
+    const text = e.kind === 'act' ? (TOOL_WORDS[e.tool]?.(e.input || {}) || e.tool) : e.text;
+    const who = { you: 'You', say: 'AI', act: 'AI', done: 'AI', error: 'Problem' }[e.kind];
+    if (e.kind === 'say') state.agentLastSaid = e.text;
+    if (e.kind === 'you') state.agentLastSaid = null;
+    log.insertAdjacentHTML('beforeend', `<div class="agent-line agent-${e.kind}"><strong>${who}:</strong> ${esc(text || '')}</div>`);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+// Hand a page the agent created to CodePen through CodePen's prefill API (opens a new tab).
+function openInCodePen(page) {
+  if (!page) return;
+  const doc = new DOMParser().parseFromString(page.html, 'text/html');
+  const css = [...doc.querySelectorAll('style')].map((x) => x.textContent).join('\n');
+  const js = [...doc.querySelectorAll('script:not([src])')].map((x) => x.textContent).join('\n');
+  doc.querySelectorAll('style, script:not([src])').forEach((x) => x.remove());
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = 'https://codepen.io/pen/define';
+  form.target = '_blank';
+  const input = document.createElement('input');
+  input.type = 'hidden';
+  input.name = 'data';
+  input.value = JSON.stringify({ title: page.title, html: doc.body.innerHTML, css, js });
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+  form.remove();
+}
+
+// Carry out one AI-agent action on the current page, then wait for any page load it started.
+async function browserAct(action) {
+  const f = browserState.frame;
+  if (!f?.contentWindow) return { ok: false, note: 'No page is open' };
+  const id = ++browserState.seq;
+  const reply = await new Promise((resolve) => {
+    actWaits.set(id, resolve);
+    setTimeout(() => {
+      if (actWaits.delete(id)) resolve({ ok: false, note: 'The page did not respond' });
+    }, 10000);
+    f.contentWindow.postMessage({ type: 'dc-act', id, act: action }, '*');
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  if (browserState.loading) await browserState.loading;
+  return reply;
 }
 
 function navigate(input) {
@@ -656,14 +825,14 @@ function navigate(input) {
   if (!/^(https?:|about:)/i.test(u)) u = u.includes('.') && !u.includes(' ') ? 'https://' + u : 'about:home';
   browserState.url = u;
   browserState.loaded = null; // force a reload, even of the same address
-  renderBrowser();
+  return renderBrowser();
 }
 
 const escAttr = (x) => String(x).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-function withRecorder(html, url) {
-  const head = `<meta charset="utf-8"><base href="${escAttr(url)}"><meta name="referrer" content="no-referrer">` +
-    `<script data-base="${escAttr(url)}" data-lib="${escAttr(new URL('../vendor/html-to-image.js', import.meta.url).href)}">${recorderSource}</script>`;
+function withRecorder(html, url, label = url) {
+  const head = `<meta charset="utf-8">${url ? `<base href="${escAttr(url)}">` : ''}<meta name="referrer" content="no-referrer">` +
+    `<script data-base="${escAttr(label)}" data-lib="${escAttr(new URL('../vendor/html-to-image.js', import.meta.url).href)}">${recorderSource}</script>`;
   // The page's own CSP would block the recorder; the sandbox is what contains the page here.
   html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi, '');
   for (const re of [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /<!doctype[^>]*>/i]) {
@@ -673,7 +842,46 @@ function withRecorder(html, url) {
   return head + html;
 }
 
-async function loadPage(url) {
+function loadPage(url) {
+  const p = loadPageNow(url).finally(() => {
+    if (browserState.loading === p) browserState.loading = null;
+  });
+  browserState.loading = p;
+  return p;
+}
+
+function showFrame(srcdoc) {
+  const frame = document.createElement('iframe');
+  frame.className = 'frame';
+  frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals');
+  frame.setAttribute('referrerpolicy', 'no-referrer');
+  frame.srcdoc = srcdoc;
+  const vp = $('#viewport');
+  vp.innerHTML = '';
+  vp.appendChild(frame);
+  browserState.frame = frame;
+  // Resolves once the page (and its recorder) has loaded.
+  return new Promise((resolve) => {
+    frame.addEventListener('load', () => setTimeout(resolve, 150), { once: true });
+    setTimeout(resolve, 8000);
+  });
+}
+
+// A page the AI agent created: shown like any other, so it is recorded and judged the same way.
+async function showCreatedPage(title, html) {
+  if (!/<html|<body|<!doctype/i.test(html)) return { ok: false, note: 'That is not an HTML document' };
+  browserState.loadSeq++;
+  browserState.page = { title, html };
+  browserState.url = browserState.loaded = `page: ${title}`;
+  $('#url').value = browserState.url;
+  $('#page-codepen').hidden = false;
+  countWork('page');
+  recorderSource ||= await (await fetch(new URL('./browser-recorder.js', import.meta.url))).text();
+  await showFrame(withRecorder(html, null, `Page created by the AI agent: ${title}`));
+  return { ok: true, note: `Created and opened “${title}”.` };
+}
+
+async function loadPageNow(url) {
   const vp = $('#viewport');
   const seq = ++browserState.loadSeq;
   vp.innerHTML = '<div class="home"><p class="muted">Loading…</p></div>';
@@ -694,15 +902,10 @@ async function loadPage(url) {
     if (body.kind === 'other') throw new Error('This file isn’t a web page');
     browserState.url = body.url;
     $('#url').value = body.url;
-    const frame = document.createElement('iframe');
-    frame.className = 'frame';
-    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals');
-    frame.setAttribute('referrerpolicy', 'no-referrer');
-    frame.srcdoc = withRecorder(html, body.url);
-    vp.innerHTML = '';
-    vp.appendChild(frame);
-    browserState.frame = frame;
+    browserState.page = null;
+    $('#page-codepen').hidden = true;
     browserState.loaded = body.url;
+    await showFrame(withRecorder(html, body.url));
     if (state.watcher?.running) setWatchStatus('Watching built-in browser');
   } catch (e) {
     browserState.loaded = url;
@@ -740,10 +943,12 @@ function renderBrowser() {
   renderTaskBar();
   const u = browserState.url;
   $('#url').value = u;
-  if (browserState.loaded === u) return; // keep the page (and what's typed in it) when switching tabs
+  if (browserState.loaded === u) return browserState.loading || Promise.resolve(); // keep the page (and what's typed in it) when switching tabs
   if (u === 'about:home') {
     browserState.loaded = u;
     browserState.frame = null;
+    browserState.page = null;
+    $('#page-codepen').hidden = true;
     $('#viewport').innerHTML = `
       <div class="home">
         <h2>Browser</h2>
@@ -751,9 +956,9 @@ function renderBrowser() {
         a model reads this browser in the background — the page, what you type and click — and sends the task
         for review once its criteria are met. Nothing is recorded outside this browser.</p>
       </div>`;
-    return;
+    return Promise.resolve();
   }
-  loadPage(u);
+  return loadPage(u);
 }
 
 // ------------------------------------------------------- screen reading
@@ -814,6 +1019,7 @@ async function startWatching() {
           evidence_image: evidenceImage,
           confidence: v.confidence,
           low_confidence: lowConfidence,
+          ...workPatch(t),
         });
         state.activeTaskId = null;
         toast('Sent for review', `The model saw “${t.title}” done. ${userById(t.delegator_id).display_name} will review it.`);
@@ -897,6 +1103,7 @@ async function startScreenSharing() {
           evidence_image: evidenceImage,
           confidence: v.confidence,
           low_confidence: lowConfidence,
+          ...workPatch(t),
         });
         state.activeTaskId = null;
         toast('Sent for review', `The model saw “${t.title}” done. ${userById(t.delegator_id).display_name} will review it.`);
@@ -988,13 +1195,31 @@ function closeModal() {
   $('#modal-body').innerHTML = '';
 }
 
+const METHOD_WORDS = { manual: 'Done manually', ai: 'Done by the AI agent', ai_assisted: 'Done with the AI agent’s help' };
+
+// How the work was done, for the delegator: by hand, by the assignee's AI agent, or both.
+function methodBadge(t) {
+  const words = METHOD_WORDS[t.work_method];
+  return words ? `<span class="method method-${t.work_method}">${words}</span>` : '';
+}
+
+function methodDetail(t) {
+  const u = t.ai_usage;
+  if (!u || !t.work_method) return '';
+  const tokens = (u.input_tokens || 0) + (u.output_tokens || 0);
+  const parts = [`${u.person || 0} actions by ${esc(userById(t.assignee_id).display_name)}`, `${u.ai || 0} by the AI agent`];
+  if (u.pages) parts.push(`${u.pages} page${u.pages === 1 ? '' : 's'} created by the AI agent`);
+  if (u.runs) parts.push(`${u.runs} AI agent run${u.runs === 1 ? '' : 's'}, ${tokens.toLocaleString()} tokens${u.model ? ` (${esc(u.model)})` : ''}`);
+  return `<p class="small muted"><strong>How it was done:</strong> ${parts.join(' · ')}</p>`;
+}
+
 function showEvidence(t, keepScroll) {
   if (!t) return;
   const side = t.delegator_id === state.user.id ? 'sent' : 'inbox';
   const safeImg = /^data:image\/(jpeg|png|webp);base64,/.test(t.evidence_image || '') ? t.evidence_image : null;
   const who = userById(t.assignee_id).display_name;
   const sub = t.status === 'completed'
-    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · seen on their screen`
+    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · seen in their built-in browser`
     : `${esc(statusLabel(t))} · ${esc(who)}`;
   const history = (t.reviews || []).map((r) => `<li><strong>${esc(r.verdict)}</strong> by ${esc(userById(r.by).display_name)} · ${timeAgo(r.at)}
     ${r.item != null && t.checklist?.[r.item] ? ` · item: “${esc(t.checklist[r.item])}”` : ''}${r.note ? ` — ${esc(r.note)}` : ''}</li>`).join('');
@@ -1010,7 +1235,9 @@ function showEvidence(t, keepScroll) {
       ${t.confidence != null ? `<span class="flag">judge confidence ${Math.round(t.confidence * 100)}%</span>` : ''}
       ${t.low_confidence ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
       ${t.calibration ? '<span class="flag flag-cal">Calibration</span>' : ''}
+      ${methodBadge(t)}
     </div>
+    ${methodDetail(t)}
     ${safeImg ? `<img class="evidence" src="${safeImg}" alt="The assignee’s screen when the model judged the task done" />` : ''}
     ${t.activity ? `<p><strong>On screen:</strong> ${esc(t.activity)}</p>` : ''}
     ${t.evidence ? `<p><strong>Why the model says it’s done:</strong> ${esc(t.evidence)}</p>` : ''}
