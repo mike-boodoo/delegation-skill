@@ -65,8 +65,8 @@ filtered by project and person, and **Insights**:
 | Forecast | Per project: open estimated hours ÷ that project's velocity, as a finish date |
 
 "Verified" is the difference from tools where velocity is whatever was dragged to Done: a task counts only if
-the judge saw it done on screen **and** a person approved it, and its active time is measured from the screen
-share, not self-reported. Calibration tasks never count toward velocity.
+the judge saw it done on screen **and** a person approved it, and its active time is measured while the browser is
+being read, not self-reported. Calibration tasks never count toward velocity.
 
 **Calibration tasks** (a checkbox when delegating) ask the assignee to *fake* completion (a static screenshot of a
 result, a page that only looks finished). If the judge accepts it, it was fooled; if the assignee has to press
@@ -88,23 +88,29 @@ shows *Showing sample data*) so the charts have something to show. **Remove samp
 
 ## How the built-in browser is read
 
-The app starts browser-state monitoring without a screen-recording prompt. For pages the app can inspect,
-it transcribes page text and same-origin browser activity and sends that state to the **judge**. Cross-origin
-page contents are restricted by browser security; "Advanced: share another screen/tab" is available explicitly
-for an external screen-share fallback (`getDisplayMedia`). Shared frames are downscaled to JPEG, skipped when
-nothing changed, and sent to the judge. Both sources return
-`{ activity, progress, completed, confidence, evidence, checklist }` (`checklist` is one `{ met, evidence }` per
-item). The task completes only when every item is met.
+There is no screen recording. When the assignee opens a task, a model starts reading the app's built-in
+browser in the background, and the task goes to the delegator for review once the model sees its criteria met.
 
-| Judge | Where it runs | Cost | Set up |
-|---|---|---|---|
-| **Claude** (`api/judge.js`) | Vercel serverless function, Claude vision with structured JSON output | API tokens per frame | Set `ANTHROPIC_API_KEY` in Vercel project env vars |
-| **SmolVLM** (`app/js/local-vlm-worker.js`) | In the browser, through Transformers.js (WebGPU, or WASM fallback) | Free, open source | Nothing. Downloads ~250 MB once and caches it |
+- **Loading pages:** websites can't be read inside another site's frame, so the built-in browser loads each
+  page through `api/browse.js` and shows it in a sandboxed frame (`allow-scripts allow-forms allow-modals`,
+  no `allow-same-origin`), so the page can't reach the app or its sign-in. Link clicks and GET forms stay
+  in the built-in browser. The endpoint accepts http(s) only and refuses private, loopback and link-local
+  addresses, on every redirect.
+- **Recording:** a recorder (`app/js/browser-recorder.js`) is added to each page. It reports keystrokes,
+  typing, clicks, form submits, scrolling and navigation, plus the page's title, text and field values.
+  Password, card and similar fields are never reported, neither keys nor values.
+- **Judging:** `BrowserWatcher` (`app/js/watcher.js`) turns that into a transcript, adds a rendered image of the
+  page (html-to-image, vendored in `app/vendor/`), and sends both to the multimodal judge, which returns
+  `{ activity, progress, completed, confidence, evidence, checklist }` (`checklist` is one `{ met, evidence }`
+  per item). It only asks when something changed. The task completes only when every item is met, on two
+  confident verdicts in a row (or one very confident one, or three unsure ones, flagged for careful review).
+  The delegator is then notified, and the rendered image is kept as evidence.
 
-`judge.provider` in `app/config.js` picks one. `auto` (the default) uses Claude when the server
-has a key, otherwise the in-browser model. The small open-source model is much less accurate than Claude,
-so treat it as a free fallback. `JUDGE_MODEL` (env) defaults to `claude-opus-5-5`; at one frame every 8 seconds,
-`claude-haiku-5-5` costs far less per task.
+Limits: pages that need a sign-in to another site, or that post forms to their own server, may not work
+inside the built-in browser. For work done outside it, "Working outside this browser?" offers an optional
+screen share (`getDisplayMedia`); it is never started on its own.
+
+For local development, `BROWSE_ALLOW_PRIVATE=1` lets `api/browse.js` load localhost pages.
 
 ## Run it
 
@@ -128,11 +134,13 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
 ## Limits to know
 
 - Speech recognition needs Chrome, Edge or Safari; typed commands work everywhere.
-- Screen sharing needs a desktop browser.
+- The optional screen share needs a desktop browser.
 - The assignee's browser reports the model's verdict, so a determined assignee could fake completion.
   The delegator's review catches that, and calibration tasks measure how often it would get past the judge alone.
   To close it fully, move the completion write into `api/judge.js` with the Supabase service-role key.
 - Velocity is only as good as estimates; estimate accuracy is shown next to it so a team that pads estimates is visible.
-- The judge only sees pixels. It can't run the app or click through it, so "works" means "looks like it works on screen".
-- Many sites (including CodePen's editor) refuse to load inside another page's frame. Open them with ↗
-  and share that tab. The model reads pixels, so it works with any site.
+- The judge sees the page image, text and the assignee's actions. It can't run the app or click through it itself,
+  so "works" means "the record shows it working".
+- Pages load through `api/browse.js` in a sandboxed frame with no origin of their own, so sites that call their own
+  APIs with cookies or check the requesting origin (heavy web editors such as CodePen's, signed-in apps) may not
+  work fully there. Simple sites, documents and forms do.

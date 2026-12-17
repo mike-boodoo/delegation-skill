@@ -23,7 +23,9 @@ const state = {
   draft: null,         // { assignee, task, transcript } waiting for "send" / "cancel"
   assistantOn: false,
   activeTaskId: null,  // task being worked on in the browser
-  watcher: null,       // ScreenWatcher while the assignee's screen is being read
+  watcher: null,       // BrowserWatcher (or the optional ScreenWatcher) while work is being read
+  pausedTaskId: null,  // task whose monitoring the assignee paused
+  starting: false,
   judge: null,
   board: null,
 };
@@ -592,7 +594,13 @@ function startWork(t) {
 }
 
 // -------------------------------------------------------------- browser
-const browserState = { url: 'about:home' };
+// The built-in browser. Pages are fetched through /api/browse and shown in a sandboxed
+// frame (no allow-same-origin, so a page can't reach the app) with a recorder added
+// (browser-recorder.js). The recorder reports what happens on the page by postMessage, and
+// the BrowserWatcher turns that into observations for the judge: no screen-recording prompt.
+const browserState = { url: 'about:home', loaded: null, frame: null, seq: 0, loadSeq: 0 };
+const snapshotWaits = new Map();
+let recorderSource;
 
 function setupBrowser() {
   $('#address').onsubmit = (e) => {
@@ -605,8 +613,41 @@ function setupBrowser() {
     if (u.startsWith('http')) window.open(u, '_blank', 'noopener');
   };
   $('#watch-toggle').onclick = () => (state.watcher?.running ? stopWatching(true) : startWatching());
-  $('#watch-share').onclick = () => (state.watcher?.running ? stopWatching(true) : startScreenSharing());
+  $('#watch-share').onclick = () => {
+    if (state.watcher instanceof ScreenWatcher && state.watcher.running) return stopWatching(true);
+    stopWatching(false);
+    state.pausedTaskId = state.activeTaskId; // the share replaces browser monitoring until resumed
+    startScreenSharing();
+  };
   $('#watch-fake-done').onclick = finishCalibration;
+  window.addEventListener('message', onRecorderMessage);
+}
+
+function onRecorderMessage(e) {
+  const f = browserState.frame;
+  if (!f || e.source !== f.contentWindow || e.data?.source !== 'dc-recorder') return;
+  const d = e.data;
+  if (d.type === 'dc-nav' && typeof d.url === 'string') navigate(d.url);
+  else if (d.type === 'dc-note') toast('Built-in browser', String(d.text || '').slice(0, 200));
+  else if (d.type === 'dc-activity') state.watcher?.nudge?.();
+  else if (d.type === 'dc-snapshot') {
+    snapshotWaits.get(d.id)?.(d);
+    snapshotWaits.delete(d.id);
+  }
+}
+
+// Ask the recorder on the current page for its report. Null when no recorded page is open.
+function browserSnapshot({ image = false, force = false } = {}) {
+  const f = browserState.frame;
+  if (!f?.contentWindow || !browserState.loaded?.startsWith('http')) return Promise.resolve(null);
+  const id = ++browserState.seq;
+  return new Promise((resolve) => {
+    snapshotWaits.set(id, resolve);
+    setTimeout(() => {
+      if (snapshotWaits.delete(id)) resolve(null);
+    }, image ? 10000 : 3000);
+    f.contentWindow.postMessage({ type: 'dc-snapshot', id, image, force }, '*');
+  });
 }
 
 function navigate(input) {
@@ -614,7 +655,60 @@ function navigate(input) {
   if (!u) return;
   if (!/^(https?:|about:)/i.test(u)) u = u.includes('.') && !u.includes(' ') ? 'https://' + u : 'about:home';
   browserState.url = u;
+  browserState.loaded = null; // force a reload, even of the same address
   renderBrowser();
+}
+
+const escAttr = (x) => String(x).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+function withRecorder(html, url) {
+  const head = `<meta charset="utf-8"><base href="${escAttr(url)}"><meta name="referrer" content="no-referrer">` +
+    `<script data-base="${escAttr(url)}" data-lib="${escAttr(new URL('../vendor/html-to-image.js', import.meta.url).href)}">${recorderSource}</script>`;
+  // The page's own CSP would block the recorder; the sandbox is what contains the page here.
+  html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi, '');
+  for (const re of [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /<!doctype[^>]*>/i]) {
+    const m = re.exec(html);
+    if (m) return html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length);
+  }
+  return head + html;
+}
+
+async function loadPage(url) {
+  const vp = $('#viewport');
+  const seq = ++browserState.loadSeq;
+  vp.innerHTML = '<div class="home"><p class="muted">Loading…</p></div>';
+  browserState.frame = null;
+  try {
+    recorderSource ||= await (await fetch(new URL('./browser-recorder.js', import.meta.url))).text();
+    const token = await store.accessToken();
+    const res = await fetch(config.browseEndpoint || '/api/browse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ url }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (seq !== browserState.loadSeq) return; // navigated away meanwhile
+    if (!res.ok) throw new Error(body.error || (res.status === 404 ? 'The page loader (/api/browse) isn’t deployed' : `Couldn’t load (${res.status})`));
+    let html = body.html;
+    if (body.kind === 'image') html = `<img src="${escAttr(body.url)}" style="max-width:100%">`;
+    if (body.kind === 'other') throw new Error('This file isn’t a web page');
+    browserState.url = body.url;
+    $('#url').value = body.url;
+    const frame = document.createElement('iframe');
+    frame.className = 'frame';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.srcdoc = withRecorder(html, body.url);
+    vp.innerHTML = '';
+    vp.appendChild(frame);
+    browserState.frame = frame;
+    browserState.loaded = body.url;
+    if (state.watcher?.running) setWatchStatus('Watching built-in browser');
+  } catch (e) {
+    browserState.loaded = url;
+    vp.innerHTML = `<div class="home"><h2>Couldn’t open this page</h2><p class="muted">${esc(e.message)}.</p>
+      <p class="muted small">Try another address. Pages that need you to sign in to another site may not work here.</p></div>`;
+  }
 }
 
 function activeTask() {
@@ -630,33 +724,36 @@ function renderTaskBar() {
   $('#task-bar').innerHTML = `
     <div><span class="muted small">Working on, for ${esc(userById(t.delegator_id).display_name)}</span>
     <div class="draft-task">${esc(t.title)}</div></div>
-    <div class="muted small">${t.calibration ? 'Calibration task: make it look done without really doing it.' : 'No need to report back — the model watches your screen and sends it for review when it sees every checklist item done.'}</div>`;
+    <div class="muted small">${t.calibration ? 'Calibration task: make it look done without really doing it.' : 'No need to report back — a model reads this browser in the background and sends it for review when every checklist item is done.'}</div>`;
   $('#watch-calibration').hidden = !t.calibration;
   $('#watch-optin').checked = Boolean(t.training_opt_in);
   $('#watch-optin').disabled = Boolean(state.watcher?.running);
   if (!state.watcher?.running) renderWatchChecklist(t.checklist || [], t.checklist_result || []);
+  // The model reads the built-in browser in the background as soon as work starts.
+  if (!state.watcher && state.pausedTaskId !== t.id && !state.starting) {
+    state.starting = true;
+    startWatching().finally(() => (state.starting = false));
+  }
 }
 
 function renderBrowser() {
   renderTaskBar();
   const u = browserState.url;
   $('#url').value = u;
-  const vp = $('#viewport');
-
+  if (browserState.loaded === u) return; // keep the page (and what's typed in it) when switching tabs
   if (u === 'about:home') {
-    vp.innerHTML = `
+    browserState.loaded = u;
+    browserState.frame = null;
+    $('#viewport').innerHTML = `
       <div class="home">
         <h2>Browser</h2>
-        <p class="muted">Type an address above and work as you normally would. If a site refuses to load inside this page,
-        open it in its own tab with ↗ and share that tab instead when you start sharing.</p>
+        <p class="muted">Type an address above and work as you normally would. While you work on a task,
+        a model reads this browser in the background — the page, what you type and click — and sends the task
+        for review once its criteria are met. Nothing is recorded outside this browser.</p>
       </div>`;
     return;
   }
-
-  vp.innerHTML = `
-    <iframe class="frame" src="${esc(u)}" referrerpolicy="no-referrer"
-      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"></iframe>
-    <div class="frame-note small muted">Blank page? The site doesn’t allow embedding — open it with ↗ and share that tab.</div>`;
+  loadPage(u);
 }
 
 // ------------------------------------------------------- screen reading
@@ -675,8 +772,7 @@ function setWatchStatus(text) {
 async function startWatching() {
   const t = activeTask();
   if (!t) return;
-  const frame = $('#viewport iframe');
-  if (!frame) return setWatchStatus('Open a page in the built-in browser first.');
+  state.pausedTaskId = null;
   const judge = await getJudge();
   $('#watch-model').textContent = judge.name;
   const checklist = t.checklist || [];
@@ -694,10 +790,11 @@ async function startWatching() {
     checklist,
     activeSeconds: t.active_seconds || 0,
     trace: t.trace || [],
-    browser: frame,
+    snapshot: browserSnapshot,
     intervalMs: (config.judge?.intervalSeconds || 8) * 1000,
-    onFrame: (img, text) => {
-      $('#watch-activity').textContent = text?.slice(0, 500) || '';
+    onFrame: (img) => {
+      $('#watch-frame').hidden = !img;
+      if (img) $('#watch-frame').src = img;
     },
     onVerdict: (v, streak, unsure) => {
       setWatchStatus(streak ? (unsure ? `Might be done — checking again (${streak}/3)…` : `Looks done — confirming (${streak}/2)…`) : 'Watching');
@@ -738,7 +835,7 @@ async function startWatching() {
   $('#watch-toggle').textContent = 'Stop monitoring';
   $('#watch-toggle').classList.remove('btn-primary');
   $('#watch-live').hidden = false;
-  setWatchStatus('Watching built-in browser');
+  setWatchStatus(browserState.loaded?.startsWith('http') ? 'Watching built-in browser' : 'Watching — open the page you’ll work in');
   judge.ready().catch((e) => setWatchStatus('Model failed to load: ' + e.message));
 }
 
@@ -771,7 +868,10 @@ async function startScreenSharing() {
     activeSeconds: t.active_seconds || 0,
     trace: t.trace || [],
     intervalMs: (config.judge?.intervalSeconds || 8) * 1000,
-    onFrame: (img) => ($('#watch-frame').src = img),
+    onFrame: (img) => {
+      $('#watch-frame').hidden = false;
+      $('#watch-frame').src = img;
+    },
     // Opted-in training frames: small, at most one every 30 s, up to 200 per task.
     onSample: (grab, at) => {
       if (!optIn || frameIdx >= 200 || at - lastFrameAt < 30000) return;
@@ -826,6 +926,7 @@ function stopWatching(byUser) {
   // Keep the time and trace measured so far, so pausing doesn't lose them.
   const t = activeTask();
   if (w && t) store.updateTask(t.id, { active_seconds: Math.round(w.activeSeconds), trace: w.trace }).catch(() => {});
+  if (byUser && t) state.pausedTaskId = t.id; // don't restart on its own after a pause
   if (byUser) {
     $('#watch-toggle').textContent = 'Start monitoring browser';
     $('#watch-toggle').classList.add('btn-primary');

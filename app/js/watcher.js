@@ -1,8 +1,8 @@
 // Watches the assignee's screen while they work.
 //
-// BrowserWatcher reads the app's built-in browser directly (page text and activity
-// for same-origin pages). ScreenWatcher is the fallback: the browser cannot read other
-// websites' content, so the assignee shares a tab, window or screen with the standard
+// BrowserWatcher reads the app's built-in browser through the recorder on each page,
+// with no prompt. ScreenWatcher is an explicit, optional fallback for work done outside
+// the built-in browser: the assignee shares a tab, window or screen with the standard
 // screen-share prompt. Every few seconds we
 // grab a frame, skip it if nothing changed, and ask the judge what is going on.
 // The task is marked complete only after the judge says "done" on consecutive
@@ -13,7 +13,7 @@
 //   - 0.5 <= confidence < 0.7 on three verdicts in a row             -> complete, flagged
 //     low_confidence so the delegator's review is the deciding label (the "route to a human" path)
 //
-// Also measured: active time (seconds the screen was shared and sampled) and a
+// Also measured: active time (seconds the browser was recorded or the screen shared) and a
 // trace of verdicts with timestamps, which feed velocity and the judge's training data.
 
 const SAMPLE_W = 32;
@@ -45,11 +45,19 @@ function applyVerdict(w, verdict, t) {
   return { finished, lowConfidence: !confident, unsure: w.lowStreak > 0 };
 }
 
-// Reads the built-in browser (same-origin page text and activity) instead of a screen share.
+// Reads the built-in browser in the background, with no screen-recording prompt.
+// Every page the built-in browser shows carries a recorder (app/js/browser-recorder.js)
+// that reports keystrokes, clicks, typing, navigation, the page text and field values,
+// and a rendered image of the page. This watcher turns that into a transcript, asks the
+// multimodal judge whether the criteria are met, and applies the same completion rules
+// as screen sharing.
+//
+// `snapshot({ image, force })` resolves to the recorder's report for the current page, or
+// null when no recorded page is open. `onActivity` lets the page nudge an early check.
 export class BrowserWatcher {
-  constructor({ judge, task, doneWhen, checklist = [], browser, intervalMs = 8000, activeSeconds = 0, trace = [],
+  constructor({ judge, task, doneWhen, checklist = [], snapshot, intervalMs = 8000, activeSeconds = 0, trace = [],
     onFrame, onVerdict, onComplete, onError, onStop }) {
-    Object.assign(this, { judge, task, doneWhen, checklist, browser, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
+    Object.assign(this, { judge, task, doneWhen, checklist, snapshot, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
     this.history = [];
     this.streak = 0;
     this.lowStreak = 0;
@@ -57,94 +65,79 @@ export class BrowserWatcher {
     this.trace = Array.isArray(trace) ? trace.slice(-200) : [];
     this.busy = false;
     this.running = false;
-    this.lastTranscript = '';
+    this.lastJudgedAt = 0;
+    this.lastText = '';
+    this.pending = []; // activity lines not yet shown to the judge
   }
 
   async start() {
     this.running = true;
-    this.observed = [];
     this.startedAt = Date.now();
     this.lastTickAt = this.startedAt;
-    this.attachToFrame();
-    this.ticker = setInterval(() => this.tick(), this.intervalMs);
+    this.ticker = setInterval(() => this.tick(), 2000);
     await this.tick();
-  }
-
-  attachToFrame() {
-    this.frameLoadHandler = () => {
-      this.observeFrameDocument();
-      this.observed.push(`Navigated/loaded ${this.browser.src}`);
-    };
-    this.browser.addEventListener('load', this.frameLoadHandler);
-    this.observeFrameDocument();
-  }
-
-  observeFrameDocument() {
-    try {
-      const doc = this.browser.contentDocument;
-      if (!doc || this.observedDocument === doc) return;
-      this.observedDocument = doc;
-      const record = (event) => {
-        if (event.type === 'keydown') this.observed.push(`Key: ${event.key}`);
-        if (event.type === 'input') this.observed.push(`Edited: ${event.target?.name || event.target?.id || event.target?.tagName || 'field'}`);
-        if (this.observed.length > 100) this.observed = this.observed.slice(-100);
-      };
-      doc.addEventListener('keydown', record, true);
-      doc.addEventListener('input', record, true);
-    } catch {
-      // Cross-origin iframe contents are intentionally inaccessible to web apps.
-    }
   }
 
   stop() {
     if (!this.running) return;
     this.running = false;
     clearInterval(this.ticker);
-    this.browser.removeEventListener('load', this.frameLoadHandler);
     this.onStop?.();
   }
 
-  transcript() {
-    let text = '';
-    try {
-      const doc = this.browser.contentDocument;
-      if (doc) {
-        text = [
-          `Title: ${doc.title}`,
-          `URL: ${this.browser.src}`,
-          doc.body?.innerText?.slice(0, 8000) || '',
-        ].filter(Boolean).join('\n');
-      }
-    } catch {
-      text = `Built-in browser URL: ${this.browser.src}\nPage contents are cross-origin and cannot be read by this web app.`;
-    }
-    const activity = this.observed.splice(0).join('\n');
-    return [text, activity ? `Recent browser activity:\n${activity}` : ''].filter(Boolean).join('\n\n').slice(0, 12000);
+  // Called when the recorder reports activity: check soon, not only on the next interval.
+  nudge() {
+    if (!this.running) return;
+    clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = setTimeout(() => this.tick(), 2500);
+  }
+
+  transcript(s) {
+    return [
+      `Title: ${s.title || '(none)'}`,
+      `Address: ${s.url}`,
+      this.pending.length ? `Recent activity (oldest first):\n${this.pending.join('\n')}` : 'Recent activity: none',
+      s.fields?.length ? `Form fields:\n${s.fields.join('\n')}` : '',
+      `Visible page text:\n${s.text || '(empty)'}`,
+    ].filter(Boolean).join('\n\n').slice(0, 12000);
   }
 
   async tick() {
     if (!this.running) return;
     const now = Date.now();
+    // Active time: while a recorded page is open and the app is in front.
     const gap = (now - this.lastTickAt) / 1000;
-    if (gap > 0 && gap < 60) this.activeSeconds += gap;
     this.lastTickAt = now;
     if (this.busy) return;
-    const transcript = this.transcript();
-    // Re-check unchanged text only while a "done" verdict needs confirming.
-    if (!transcript || (transcript === this.lastTranscript && this.streak === 0 && this.lowStreak === 0)) return;
-    this.lastTranscript = transcript;
+    const confirming = this.streak > 0 || this.lowStreak > 0;
     this.busy = true;
-    this.onFrame?.(null, transcript);
     try {
+      const s = await this.snapshot({ image: false });
+      if (!s) return;
+      if (gap > 0 && gap < 60 && !document.hidden) this.activeSeconds += gap;
+      this.pending.push(...(s.events || []));
+      if (this.pending.length > 60) this.pending.splice(0, this.pending.length - 60);
+      // Ask the judge only when something happened, or while a "done" verdict needs confirming.
+      const news = this.pending.length > 0 || s.text !== this.lastText;
+      if ((!news && !confirming) || now - this.lastJudgedAt < this.intervalMs) return;
+      // The multimodal judge also gets a rendered image of the page, when one can be made.
+      const shot = await this.snapshot({ image: true, force: true });
+      if (shot?.events?.length) this.pending.push(...shot.events);
+      const text = this.transcript(shot || s);
+      const image = shot?.image || null;
+      this.lastText = s.text;
+      this.lastJudgedAt = Date.now();
+      this.onFrame?.(image, text);
       const verdict = await this.judge.judge({
-        task: this.task, doneWhen: this.doneWhen, checklist: this.checklist, text: transcript, history: this.history.slice(-5),
+        task: this.task, doneWhen: this.doneWhen, checklist: this.checklist, image, text, history: this.history.slice(-5),
       });
+      this.pending = [];
       if (!this.running) return;
       const { finished, lowConfidence, unsure } = applyVerdict(this, verdict, now);
       this.onVerdict?.(verdict, this.streak || this.lowStreak, unsure);
       if (finished) {
         this.stop();
-        this.onComplete?.(verdict, null, { lowConfidence });
+        this.onComplete?.(verdict, image, { lowConfidence });
       }
     } catch (e) {
       this.onError?.(e);

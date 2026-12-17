@@ -17,7 +17,7 @@
       <h1>Delegate with your voice</h1>
       <p class="muted">Sign in, turn on the assistant and say something like
         <em>“I want Alex to make a to-do app.”</em> Alex gets the request and accepts or declines it.
-        While Alex works in the browser, a vision model reads the screen, and you’re notified the moment it sees the task done.</p>
+        While Alex works in the built-in browser, a model reads it in the background (no screen recording), and you’re notified the moment it sees the task done.</p>
 
       <div id="auth-oauth" class="stack" hidden>
         <button class="btn btn-provider" data-provider="google">
@@ -98,7 +98,7 @@
       <section class="view" data-view="ideas">
         <div class="view-title">
           <h2>Recommended tasks to delegate</h2>
-          <p class="muted small">Every task ends in something visible on screen, so the screen-reading model can confirm it’s done.
+          <p class="muted small">Every task ends in something visible on screen, so the browser-reading model can confirm it’s done.
             Use <strong>Categories</strong> to pick a field: design, writing, finance, hiring, events, teaching, coding and more.
             <strong>Known</strong> tasks are each field’s standard deliverables (a résumé, a budget, a press release, a to-do app),
             <strong>General</strong> ones are common work, and <strong>For you</strong> tasks come from your chatbot memory.</p>
@@ -139,7 +139,7 @@
         <div class="view-title board-title">
           <div>
             <h2>Board</h2>
-            <p class="muted small">Every task, by stage. A task reaches <strong>Needs review</strong> when the screen-reading model
+            <p class="muted small">Every task, by stage. A task reaches <strong>Needs review</strong> when the browser-reading model
               sees its checklist done; it reaches <strong>Done</strong> when the person who delegated it approves.
               Velocity counts only that verified work.</p>
           </div>
@@ -175,18 +175,22 @@
           </div>
 
           <aside id="watch-panel" class="card watch" hidden>
-            <h2>Screen reader</h2>
-            <p class="muted small">The built-in browser is monitored directly. A model reads page state and browser activity
-              in the background, reports progress, and sends the task for review when it sees the result working.
-              Observations go only to the model.</p>
-            <label class="check small"><input type="checkbox" id="watch-optin" />
-              If I share another screen or tab, also keep my frames for this task to help train the judge. Optional and
-              separate: you and the person who delegated can see them, and you can delete them.</label>
+            <h2>Browser monitor</h2>
+            <p class="muted small">No screen recording. A multimodal model reads this built-in browser in the background:
+              the page, its text and form fields, and what you type and click (never passwords or card numbers).
+              When it sees the task’s criteria met, it sends the task to the person who delegated it for review.</p>
             <button id="watch-toggle" class="btn btn-primary">Start monitoring browser</button>
-            <button id="watch-share" class="btn btn-ghost" type="button">Advanced: share another screen/tab</button>
-            <div id="watch-status" class="small watch-status">Not sharing</div>
+            <div id="watch-status" class="small watch-status">Starting…</div>
+            <details class="small">
+              <summary class="muted">Working outside this browser?</summary>
+              <p class="muted">Only then, you can share another tab, window or screen instead. Your browser will ask first.</p>
+              <label class="check small"><input type="checkbox" id="watch-optin" />
+                Also keep my shared frames for this task to help train the judge. Optional: you and the person who
+                delegated can see them, and you can delete them.</label>
+              <button id="watch-share" class="btn btn-ghost btn-sm" type="button">Share another screen or tab</button>
+            </details>
             <div id="watch-live" hidden>
-              <img id="watch-frame" class="watch-frame" alt="Latest frame sent to the model" />
+              <img id="watch-frame" class="watch-frame" alt="Latest page image sent to the model" hidden />
               <div id="watch-activity" class="small"></div>
               <div class="bar"><span id="watch-bar"></span></div>
               <div class="muted small">Model: <span id="watch-model"></span></div>
