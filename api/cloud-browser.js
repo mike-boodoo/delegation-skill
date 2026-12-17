@@ -7,7 +7,7 @@
 // Browserbase "context", so they only sign in once. The AI agent acts in the same browser, and the
 // browser monitor reads it (page image, text, and what was clicked and typed) to judge completion.
 //
-// GET  /api/cloud-browser -> { configured }
+// GET  /api/cloud-browser -> { configured, missing: [names of unset settings] }
 // POST /api/cloud-browser { op, ... }
 //   start    { profile?, session? }        -> { session, profile, liveUrl }  (reuses a running session)
 //   observe  { session, image, elements }  -> { url, title, text, fields, events, elements?, image? }
@@ -28,7 +28,13 @@ export const config = { maxDuration: 60 };
 
 const API = process.env.BROWSERBASE_API_URL || 'https://api.browserbase.com/v1';
 const SESSION_SECONDS = 30 * 60;
-const configured = () => Boolean(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_PROJECT_ID && process.env.CLOUD_BROWSER_SECRET);
+// Names (never values) of the settings that are missing or too short, so a deploy can be checked from outside.
+const missing = () => [
+  !process.env.BROWSERBASE_API_KEY && 'BROWSERBASE_API_KEY',
+  !process.env.BROWSERBASE_PROJECT_ID && 'BROWSERBASE_PROJECT_ID',
+  (process.env.CLOUD_BROWSER_SECRET || '').length < 32 && 'CLOUD_BROWSER_SECRET (32+ characters)',
+].filter(Boolean);
+const configured = () => missing().length === 0;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -210,7 +216,7 @@ async function act(page, a) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  if (req.method === 'GET') return res.status(200).json({ configured: configured() });
+  if (req.method === 'GET') return res.status(200).json({ configured: configured(), missing: missing() });
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use GET or POST' });
   if (!configured()) return res.status(503).json({ error: 'The cloud browser isn’t set up on this server (BROWSERBASE_API_KEY, BROWSERBASE_PROJECT_ID, CLOUD_BROWSER_SECRET)' });
   const uid = await currentUserId(req);
