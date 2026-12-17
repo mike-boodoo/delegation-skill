@@ -106,8 +106,8 @@
             Use <strong>Categories</strong> to pick a field: design, writing, finance, hiring, events, teaching, coding and more.
             <strong>Known</strong> tasks are each field’s standard deliverables (a résumé, a budget, a press release, a to-do app),
             <strong>General</strong> ones are common work, and <strong>For you</strong> tasks come from your chatbot memory.
-            <strong>Apps &amp; accounts</strong> tasks happen on X, GitHub, Google Calendar, YouTube, Spotify, Notion or Strava:
-            the person signs in to that service and its API confirms the work.</p>
+            <strong>Apps &amp; accounts</strong> tasks happen on X, GitHub, Google Calendar, YouTube, Spotify, Notion or Strava,
+            in a real browser in the cloud: the person signs in there once, and they or their AI agent do the work.</p>
         </div>
         <div id="memory-card" class="card memory"></div>
         <div class="filters">
@@ -179,12 +179,14 @@
               <button type="submit" class="btn btn-sm">Go</button>
               <button type="button" id="nav-external" class="btn btn-ghost btn-sm" title="Open in a new tab">↗</button>
               <button type="button" id="page-codepen" class="btn btn-ghost btn-sm" title="Send this page to CodePen" hidden>CodePen ↗</button>
+              <button type="button" id="cloud-end" class="btn btn-ghost btn-sm" title="Close the cloud browser (your sign-ins are kept)" hidden>Close cloud browser</button>
             </form>
             <form id="agent-form" class="agent">
               <span class="agent-badge">AI agent</span>
               <input id="agent-prompt" autocomplete="off"
                 placeholder="Tell the AI what to do on this page or any site — e.g. “make a to-do app”, “fill in this form”, “find 3 venues”" />
               <button id="agent-run" class="btn btn-primary btn-sm">Run</button>
+              <button type="button" id="agent-task" class="btn btn-sm" hidden>Do the task for me</button>
               <button type="button" id="agent-stop" class="btn btn-sm" hidden>Stop</button>
             </form>
             <div id="agent-log" class="agent-log small" hidden></div>

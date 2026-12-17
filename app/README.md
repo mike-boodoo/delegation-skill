@@ -122,21 +122,29 @@ tokens), and in the labeled-data export. The judge's verdict doesn't depend on i
 The twelve most commonly delegated tasks (`POPULAR` in `app/js/catalog.js`) are the default view of the Ideas tab,
 chips under the assistant, and a section on the landing page. `/app/#ideas/<task-id>` opens the delegate form for a task.
 
-## Tasks on apps and accounts (X, GitHub, Google Calendar, YouTube, Spotify, Notion, Strava)
+## Tasks on apps and accounts: the cloud browser
 
-Some work happens in someone's own account on another service. For those tasks the service's API, not a
-screen-reading model, decides when the task is done. They are in Ideas → **Apps & accounts** (59 tasks,
-`app/js/integrations.js`); the delegator fills in the details (topic, repository, distance…), and the task
-stores `integration = { provider, kind, params }`.
+Some work happens in someone's own account on a site that needs a sign-in: X, GitHub, Google Calendar,
+YouTube, Spotify, Notion, Strava, or any other. The built-in browser can't keep a sign-in (it loads pages
+through `api/browse.js` in a sandboxed frame), so these tasks run in the **cloud browser**: a real Chrome
+hosted by [Browserbase](https://www.browserbase.com), shown in the app as a live view. No developer app or
+API key is needed for each site.
 
-When the assignee starts the task, the browser view shows a panel for that service instead of the browser monitor:
-they **sign in with the service** in a pop-up (read-only scopes, nothing is ever posted for them), and the app
-checks their account through the service's API at once, every minute, and on "Check now". When the API shows
-the task done, the task goes to the delegator for review with what the API returned (counts and links) as evidence.
-Only work done after the task was accepted counts. For lists without dates (X likes, bookmarks and follows,
-YouTube likes, followed Spotify artists), the app notes what is already there at sign-in and only counts new items.
+- **Sign-in:** the assignee signs in to the site in the live view themselves, once. Their cookies are kept in
+  their own Browserbase context, so the next session is already signed in. The app never sees a password:
+  the monitor and the agent skip password, card and code fields.
+- **Doing:** they work there by hand, or press **Do the task for me** and the AI agent does the delegated task
+  in that same browser. The agent may take the actions the task asks for (publish the post, like the posts,
+  open the issue…) and nothing beyond that; it never types passwords, pays, or deletes.
+- **Checking:** the browser monitor reads the cloud browser like the built-in one: a page image, its text and
+  fields, and what was clicked and typed (agent actions marked [AI]), and sends the task for review when the
+  "done when" text is met. The delegator sees whether it was done by hand or by the agent.
 
-| Service | What can be delegated (each checked through its API) |
+Ideas → **Apps & accounts** lists 59 such tasks (`app/js/integrations.js`); the delegator fills in the details
+(topic, repository, distance…). Tasks marked "Needs the person" (reading, listening, running) can't be done by
+the agent.
+
+| Site | What can be delegated |
 |---|---|
 | **X** | Read N posts on a topic, read and label N posts (literal, sarcastic, joke…), bookmark, like, reply to or quote N posts on a topic, publish a post, a thread of N posts or a post with media, follow N accounts on a topic, build a list with N members, pin a new post, update the bio |
 | **GitHub** | Open or get merged N pull requests, review N pull requests, file, triage (comment on) or close N issues, push N commits, create a repository with a README, publish a release, get a green Actions run, publish GitHub Pages, update the README, star N repositories on a topic, share a gist |
@@ -146,37 +154,27 @@ YouTube likes, followed Spotify artists), the app notes what is already there at
 | **Notion** | Write a page of N words, take meeting notes with given sections, build a database with given properties and N rows, move N rows to a status, check off a page's to-dos |
 | **Strava** | Run or ride N km, log N workouts, cover N km in total, climb N metres, run N km under a pace, create a route |
 
-**Reading on X.** X's API can't say what someone has read, so "read" tasks use a reader inside the app: posts
-come from X's recent search for the topic, and one counts as read once it has been at least half on screen for its
-reading time (3–20 seconds, by length). Labelling tasks also need a label (and an optional note) per post; the
-labels go to the delegator with the evidence.
+**Set up** (Vercel → Settings → Environment Variables):
 
-**Files:** `app/js/integrations.js` (catalog), `app/js/integration-panel.js` (sign-in, checks, X reader),
-`api/oauth/[provider].js` (sign-in), `api/integrations.js` (status, checks, X feed), `api/_lib/checks.js`
-(one check per task kind), `api/_lib/oauth-providers.js`, `api/_lib/crypto.js`.
+- `BROWSERBASE_API_KEY` and `BROWSERBASE_PROJECT_ID`, from your Browserbase dashboard (paid by browser time).
+- `CLOUD_BROWSER_SECRET`: a random string of 32+ characters. Session and profile tokens are sealed with it, so
+  a person can only use their own cloud browser and saved sign-ins.
+- With Supabase set up (`SUPABASE_URL`, `SUPABASE_ANON_KEY`), each session is bound to the signed-in app user.
+  Without it (demo mode), anyone who can reach the app can start a cloud browser.
 
-**Set up** (in Vercel's environment variables), for each service you want:
+**Files:** `api/cloud-browser.js` (sessions, reading and acting on the page with Playwright over CDP),
+`app/js/cloud-browser.js` (the app's side), `app/js/integrations.js` (task catalog).
 
-| Service | Register an app at | Env vars |
-|---|---|---|
-| X | developer.x.com (OAuth 2.0, type "Web App") | `X_CLIENT_ID`, `X_CLIENT_SECRET` |
-| GitHub | github.com → Settings → Developer settings → OAuth Apps | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
-| Google Calendar and YouTube | console.cloud.google.com (OAuth client, "Web application"; enable the Calendar and YouTube Data APIs) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
-| Spotify | developer.spotify.com/dashboard | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` |
-| Notion | notion.so/my-integrations (public integration) | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` |
-| Strava | strava.com/settings/api | `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` |
-
-- Register the redirect URL `https://<your-domain>/api/oauth/<service>` with each, where `<service>` is
-  `x`, `github`, `gcal`, `youtube`, `spotify`, `notion` or `strava` (Google needs both `gcal` and `youtube`).
-- Set `INTEGRATIONS_SECRET` to a random string of 32+ characters. Sign-ins are kept encrypted with it in an
-  HttpOnly cookie in the assignee's browser; nothing is stored on the server.
-- Optionally set `PUBLIC_URL` (e.g. `https://your-site.vercel.app`) if the app is served under several domains.
-- A service whose keys aren't set shows "isn't set up on this server yet" to the assignee.
-
-Limits: X's API needs a paid developer plan for most reads (search, likes, bookmarks, follows). Google apps that
-aren't verified only work for test users you add in the Google console. Notion only sees pages the assignee shares
-with the app during sign-in. Spotify's "recently played" covers the last 50 tracks, so check long listening tasks
-while they happen. Matching on a topic uses the words of the topic (at least half must appear), not meaning.
+Limits:
+- **What the monitor sees:** it reads the cloud browser every few seconds, so actions on a page the person leaves
+  between two reads aren't in the record. The page image and text still are.
+- **Session length:** sessions end after 30 minutes or when the task is done or the person closes the cloud browser.
+  The saved sign-ins stay.
+- **Automation rules:** X and other sites restrict automated use of their websites and may show CAPTCHAs or lock
+  accounts that use an agent heavily. The person is responsible for how they use the agent on their account.
+- **Proof for things done in person:** "read" and "listen" tasks are judged from what the monitor saw on screen,
+  which is weaker proof than an API record. Strava runs are judged from the activity page.
+- **Live view:** Browserbase's live view needs a desktop browser for the best experience.
 
 ## How the built-in browser is read
 
@@ -222,8 +220,8 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
    own work; the review log is append-only).
 6. In Vercel, set `ANTHROPIC_API_KEY` (for the Claude judge, the AI agent in `api/agent.js`, checklists from `api/spec.js` and Claude recommendations) and, to keep strangers from spending your tokens,
    `SUPABASE_URL` + `SUPABASE_ANON_KEY` so `/api/judge` only accepts signed-in users.
-7. For tasks on X, GitHub, Google Calendar, YouTube, Spotify, Notion or Strava, set `INTEGRATIONS_SECRET` and the
-   keys of each service you want (see "Tasks on apps and accounts" above).
+7. For tasks on sites that need a sign-in (X, GitHub, Google Calendar, YouTube, Spotify, Notion, Strava…), set
+   `BROWSERBASE_API_KEY`, `BROWSERBASE_PROJECT_ID` and `CLOUD_BROWSER_SECRET` (see "the cloud browser" above).
 
 ## Limits to know
 

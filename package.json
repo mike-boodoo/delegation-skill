@@ -4,6 +4,7 @@
   "type": "module",
   "description": "Landing page, voice delegation app (app/) and screen-reading judge function (api/judge.js).",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0"
+    "@anthropic-ai/sdk": "^1.22.0",
+    "playwright-core": "^1.66.0"
   }
 }

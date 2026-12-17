@@ -65,7 +65,7 @@ create table if not exists public.tasks (
   checklist      jsonb,              -- ["verifiable outcome", ...] the judge checks one by one
   estimate_min   int check (estimate_min between 1 and 10000),                -- planned effort in minutes, for velocity and estimate accuracy
   calibration    boolean not null default false,  -- deliberate fake, seeded to teach the judge what failure looks like
-  integration    jsonb,              -- { provider, kind, params, taskId }: checked through a third-party API (app/js/integrations.js)
+  integration    jsonb,              -- { provider, kind, params, taskId }: a task on a site that needs a sign-in, done in the cloud browser (app/js/integrations.js)
   -- Capture (written by the assignee's browser while working)
   checklist_result jsonb,            -- [{ "met": bool, "evidence": text }] per checklist item, latest verdict
   trace          jsonb,              -- verdict timeline [{ t, activity, progress, completed, confidence }]
@@ -75,7 +75,7 @@ create table if not exists public.tasks (
   training_opt_in boolean not null default false, -- assignee agreed to keep frames for training (separate, paid opt-in)
   work_method    text check (work_method in ('manual', 'ai', 'ai_assisted')),  -- done by hand, by the assignee's AI agent, or both
   ai_usage       jsonb,              -- { person, ai, pages, runs, input_tokens, output_tokens, model }: actions and agent tokens
-  integration_state jsonb,           -- { since, baseline, read, labels, result }: the third-party API check's progress
+  integration_state jsonb,           -- not used since API checks were replaced by the cloud browser; kept so existing databases still match
   -- Label (human review of the judge's "done")
   review         text check (review in ('approved', 'rejected', 'disputed')),
   reviews        jsonb not null default '[]'::jsonb,  -- append-only log [{ at, by, verdict, item, note }]

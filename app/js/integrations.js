@@ -1,13 +1,14 @@
-// Tasks done on third-party services, checked through each service's API.
+// Tasks done on sites that need a sign-in: X, GitHub, Google Calendar, YouTube, Spotify,
+// Notion and Strava.
 //
-// The person a task is delegated to signs in to the service (OAuth, see api/oauth/[provider].js);
-// the app then asks the service's API whether the task is done (api/integrations.js and
-// api/_lib/checks.js). Nothing is judged from the screen: the service's own records decide.
+// They run in the cloud browser (api/cloud-browser.js, app/js/cloud-browser.js): a real Chrome
+// in the cloud, shown in the app as a live view. The person signs in to the site there once;
+// then they do the task themselves, or press "Do the task for me" and the AI agent does it.
+// The browser monitor reads that browser (page image, text, what was clicked and typed) and
+// sends the task for review when the "done" text is met, like any other task.
 //
-// Each task names a check `kind` and the parameters the delegator fills in. Titles and
-// "done" texts use {param} placeholders. `since` is always the moment the task was
-// accepted, so only work done for this task counts. Checks marked `baseline` compare with
-// a snapshot taken when the assignee connects (for lists that carry no timestamps).
+// Titles and "done" texts use {param} placeholders the delegator fills in. Tasks marked
+// `human` need the person themselves (reading, listening, running): the agent can't do them.
 
 export const PROVIDERS = {
   x: { name: 'X', what: 'Posts, replies, likes, bookmarks, follows and lists' },
@@ -23,21 +24,21 @@ const p = (key, label, type = 'text', def = '', placeholder = '') => ({ key, lab
 const TOPIC = p('topic', 'Topic or search terms', 'text', '', 'e.g. AI regulation -is:retweet lang:en');
 const COUNT = (def, label = 'How many') => p('count', label, 'number', def);
 const REPO = p('repo', 'Repository (owner/name)', 'text', '', 'e.g. acme/website');
-const task = (provider, id, kind, title, done, params, { min = 30, level = 1, baseline = false } = {}) =>
-  ({ id: `${provider}-${id}`, provider, kind: `${provider}.${kind}`, title, done, params, min, level, baseline });
+const task = (provider, id, kind, title, done, params, { min = 30, level = 1, human = false } = {}) =>
+  ({ id: `${provider}-${id}`, provider, kind: `${provider}.${kind}`, title, done, params, min, level, human });
 
 export const INTEGRATION_TASKS = [
   // ---------------------------------------------------------------- X
   task('x', 'read', 'reader_read', 'Read {count} X posts about {topic}',
-    'Read {count} posts about {topic} in the in-app X reader (pulled from X’s search), each open long enough to read.',
-    [TOPIC, COUNT(20)], { min: 20 }),
+    'Searched X for {topic} and read at least {count} posts about it, each on screen long enough to read (the monitor sees the posts go by).',
+    [TOPIC, COUNT(20)], { min: 20, human: true }),
   task('x', 'label', 'reader_label', 'Read and label {count} X posts about {topic}',
-    'Read {count} posts about {topic} in the in-app X reader and label each one (literal, sarcastic, joke, angry, misleading…) with a note.',
-    [TOPIC, COUNT(20), p('labels', 'Labels to choose from', 'text', 'literal, sarcastic, joke, angry, misleading, unclear')], { min: 40, level: 2 }),
+    'Read at least {count} posts about {topic} on X and, for each, wrote its link, a label ({labels}) and a one-line reason in a note open in the cloud browser (a Google Doc or Notion page).',
+    [TOPIC, COUNT(20), p('labels', 'Labels to choose from', 'text', 'literal, sarcastic, joke, angry, misleading, unclear')], { min: 40, level: 2, human: true }),
   task('x', 'bookmark', 'bookmarks', 'Bookmark {count} X posts about {topic}',
-    'At least {count} new bookmarks on X whose text matches {topic}.', [TOPIC, COUNT(5)], { min: 20, baseline: true }),
+    'At least {count} new bookmarks on X whose text matches {topic}.', [TOPIC, COUNT(5)], { min: 20 }),
   task('x', 'like', 'likes', 'Like {count} X posts about {topic}',
-    'At least {count} newly liked posts on X whose text matches {topic}.', [TOPIC, COUNT(10)], { min: 15, baseline: true }),
+    'At least {count} newly liked posts on X whose text matches {topic}.', [TOPIC, COUNT(10)], { min: 15 }),
   task('x', 'reply', 'replies', 'Reply to {count} X posts about {topic}',
     'At least {count} replies posted on X since the task started, to posts matching {topic}.', [TOPIC, COUNT(3)], { min: 30, level: 2 }),
   task('x', 'post', 'posts', 'Publish an X post about {topic}',
@@ -49,7 +50,7 @@ export const INTEGRATION_TASKS = [
   task('x', 'media', 'media_post', 'Publish an X post with an image or video about {topic}',
     'A post with attached media, published since the task started, matching {topic}.', [TOPIC], { min: 30 }),
   task('x', 'follow', 'follows', 'Follow {count} X accounts about {topic}',
-    'At least {count} newly followed accounts whose name or bio matches {topic}.', [TOPIC, COUNT(10)], { min: 30, baseline: true }),
+    'At least {count} newly followed accounts whose name or bio matches {topic}.', [TOPIC, COUNT(10)], { min: 30 }),
   task('x', 'list', 'list', 'Build an X list “{name}” with {count} accounts',
     'An X list named {name} owned by the assignee with at least {count} members.',
     [p('name', 'List name', 'text', '', 'e.g. Climate researchers'), COUNT(15, 'Members')], { min: 45, level: 2 }),
@@ -127,7 +128,7 @@ export const INTEGRATION_TASKS = [
     'At least {count} subscriptions added since the task started to channels whose name or description matches {topic}.',
     [p('topic', 'Topic', 'text', ''), COUNT(5)], { min: 20 }),
   task('youtube', 'like', 'liked_videos', 'Like {count} YouTube videos about {topic}',
-    'At least {count} newly liked videos whose title matches {topic}.', [p('topic', 'Topic', 'text', ''), COUNT(5)], { min: 30, baseline: true }),
+    'At least {count} newly liked videos whose title matches {topic}.', [p('topic', 'Topic', 'text', ''), COUNT(5)], { min: 30 }),
 
   // ---------------------------------------------------------------- Spotify
   task('spotify', 'playlist', 'playlist', 'Make a Spotify playlist “{name}” with {count} tracks',
@@ -136,17 +137,17 @@ export const INTEGRATION_TASKS = [
   task('spotify', 'collab', 'collab_playlist', 'Start a collaborative Spotify playlist “{name}”',
     'A collaborative playlist named {name} owned by the assignee.', [p('name', 'Playlist name', 'text', '')], { min: 10 }),
   task('spotify', 'album', 'album_listened', 'Listen to the album “{album}”',
-    'Every track of the album {album} played since the task started.', [p('album', 'Album name (and artist)', 'text', '')], { min: 60 }),
+    'Every track of the album {album} played since the task started.', [p('album', 'Album name (and artist)', 'text', '')], { min: 60, human: true }),
   task('spotify', 'artist', 'artist_minutes', 'Listen to {minutes} minutes of {artist}',
     'At least {minutes} minutes of {artist} played since the task started (Spotify keeps the last 50 plays).',
-    [p('artist', 'Artist', 'text', ''), p('minutes', 'Minutes', 'number', 30)], { min: 30 }),
+    [p('artist', 'Artist', 'text', ''), p('minutes', 'Minutes', 'number', 30)], { min: 30, human: true }),
   task('spotify', 'save', 'saved_tracks', 'Save {count} tracks to Liked Songs',
     'At least {count} tracks saved to the library since the task started.', [COUNT(10)], { min: 20 }),
   task('spotify', 'podcast', 'saved_shows', 'Follow {count} podcasts about {topic}',
     'At least {count} podcasts saved since the task started whose name or description matches {topic}.',
     [p('topic', 'Topic', 'text', ''), COUNT(3)], { min: 20 }),
   task('spotify', 'follow', 'followed_artists', 'Follow {count} new artists',
-    'At least {count} newly followed artists.', [COUNT(5)], { min: 15, baseline: true }),
+    'At least {count} newly followed artists.', [COUNT(5)], { min: 15 }),
 
   // ---------------------------------------------------------------- Notion
   task('notion', 'page', 'page_written', 'Write a Notion page “{title}” of {words}+ words',
@@ -167,18 +168,18 @@ export const INTEGRATION_TASKS = [
 
   // ---------------------------------------------------------------- Strava
   task('strava', 'run', 'activity_distance', 'Run {km} km',
-    'A run of at least {km} km recorded since the task started.', [p('km', 'Kilometres', 'number', 5), p('type', 'Activity type', 'text', 'Run')], { min: 40 }),
+    'A run of at least {km} km recorded since the task started.', [p('km', 'Kilometres', 'number', 5), p('type', 'Activity type', 'text', 'Run')], { min: 40, human: true }),
   task('strava', 'ride', 'activity_distance', 'Ride {km} km',
-    'A ride of at least {km} km recorded since the task started.', [p('km', 'Kilometres', 'number', 30), p('type', 'Activity type', 'text', 'Ride')], { min: 90 }),
+    'A ride of at least {km} km recorded since the task started.', [p('km', 'Kilometres', 'number', 30), p('type', 'Activity type', 'text', 'Ride')], { min: 90, human: true }),
   task('strava', 'workouts', 'activity_count', 'Log {count} workouts',
-    'At least {count} activities recorded since the task started.', [COUNT(3, 'Workouts')], { min: 120 }),
+    'At least {count} activities recorded since the task started.', [COUNT(3, 'Workouts')], { min: 120, human: true }),
   task('strava', 'total', 'total_distance', 'Cover {km} km in total',
-    'Activities since the task started totalling at least {km} km.', [p('km', 'Kilometres', 'number', 25)], { min: 180 }),
+    'Activities since the task started totalling at least {km} km.', [p('km', 'Kilometres', 'number', 25)], { min: 180, human: true }),
   task('strava', 'climb', 'elevation', 'Climb {meters} m in one activity',
-    'An activity since the task started with at least {meters} m of elevation gain.', [p('meters', 'Metres', 'number', 500)], { min: 120, level: 2 }),
+    'An activity since the task started with at least {meters} m of elevation gain.', [p('meters', 'Metres', 'number', 500)], { min: 120, level: 2, human: true }),
   task('strava', 'pace', 'pace', 'Run {km} km faster than {pace} min/km',
     'A run since the task started of at least {km} km at an average pace under {pace} min/km.',
-    [p('km', 'Kilometres', 'number', 5), p('pace', 'Pace (min/km)', 'number', 6)], { min: 40, level: 2 }),
+    [p('km', 'Kilometres', 'number', 5), p('pace', 'Pace (min/km)', 'number', 6)], { min: 40, level: 2, human: true }),
   task('strava', 'route', 'route', 'Create a Strava route of {km} km',
     'A route created since the task started of at least {km} km.', [p('km', 'Kilometres', 'number', 10)], { min: 30 }),
 ];

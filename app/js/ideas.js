@@ -256,7 +256,7 @@ export function setupIdeas(ctx) {
   }
 
   // ------------------------------------------- tasks on third-party services
-  // Each is checked through the service's API after the assignee signs in to it.
+  // Done in the cloud browser, where the assignee signs in to the site; the monitor reads it like any task.
   const shown = (text, t) => fillTemplate(text, {}).replace(/\{(\w+)\}/g, (_, k) =>
     `‹${(t.params.find((x) => x.key === k)?.label || k).toLowerCase()}›`);
 
@@ -277,12 +277,12 @@ export function setupIdeas(ctx) {
         <article class="card idea kind-integration">
           <div class="idea-meta small">
             <span class="badge-kind provider-${t.provider}">${esc(PROVIDERS[t.provider].name)}</span>
-            <span class="muted">Checked through ${esc(PROVIDERS[t.provider].name)}’s API${t.kind === 'x.reader_read' || t.kind === 'x.reader_label' ? ' + in-app reader' : ''}</span>
+            <span class="muted">${t.human ? 'Needs the person' : 'The AI agent can do it'}</span>
           </div>
           <h3>${esc(shown(t.title, t))}</h3>
           <p class="small"><span class="muted">Done when:</span> ${esc(shown(t.done, t))}</p>
           <div class="idea-foot small muted"><span>${LEVELS[t.level] || ''}</span><span>~${formatMinutes(t.min)}</span>
-            <span>Assignee signs in to ${esc(PROVIDERS[t.provider].name)}</span></div>
+            <span>On ${esc(PROVIDERS[t.provider].name)}, in the cloud browser</span></div>
           <button class="btn btn-sm btn-primary" data-int="${esc(t.id)}">Delegate…</button>
         </article>`).join('') : '<p class="muted">No tasks match these filters.</p>'}`;
     $$('[data-prov]').forEach((b) => (b.onclick = () => { ui.provider = b.dataset.prov; renderGrid(); }));
@@ -294,10 +294,9 @@ export function setupIdeas(ctx) {
     const prov = PROVIDERS[t.provider].name;
     ctx.openModal(`
       <h2>Delegate a task on ${esc(prov)}</h2>
-      <p class="muted small">${esc(t.baseline
-        ? `The assignee signs in to ${prov} when they start. What’s already there then doesn’t count; only what they add for this task does.`
-        : `The assignee signs in to ${prov} when they start. Only work done after they accept counts.`)}
-        The app only reads their account (read-only access) and never posts or changes anything.</p>
+      <p class="muted small">${esc(`The assignee works in a real browser in the cloud and signs in to ${prov} there themselves.
+        ${t.human ? 'This one needs them to do it in person; their AI agent can only help.' : 'They can do it themselves or let their AI agent do it.'}
+        A model reads that browser and sends the task back for review when it’s done.`)}</p>
       <form id="int-form" class="stack">
         ${t.params.map((x) => `
           <label for="int-${x.key}">${esc(x.label)}</label>
@@ -319,7 +318,7 @@ export function setupIdeas(ctx) {
         <button class="btn btn-primary" type="submit" ${others.length ? '' : 'disabled'}>Send request</button>
       </form>`);
     const form = $('#int-form');
-    // The service's API decides, so there is no screen checklist and no calibration (faking) here.
+    // The "done when" text is the checklist; calibration (faking) isn't offered for work on other people's sites.
     ['checklist', 'calibration'].forEach((n) => (form.querySelector(`[name="${n}"]`).closest('label').hidden = true));
     const read = () => {
       const params = { ...defaultParams(t) };

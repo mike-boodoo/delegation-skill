@@ -6,8 +6,8 @@ import { BrowserWatcher, ScreenWatcher } from './watcher.js';
 import { BrowserAgent } from './agent.js';
 import { findKnownTask, popularTasks } from './catalog.js';
 import { setupIdeas } from './ideas.js';
-import { setupIntegrationPanel, itemsHtml } from './integration-panel.js';
-import { PROVIDERS } from './integrations.js';
+import { CloudBrowser } from './cloud-browser.js';
+import { PROVIDERS, integrationTaskById } from './integrations.js';
 import { draftSpec, specFieldsHtml, readSpecFields, localSpec } from './spec.js';
 import { setupBoard, fmtMin } from './board.js';
 import { column } from './metrics.js';
@@ -101,7 +101,12 @@ function showApp() {
   setupAssistant();
   setupBrowser();
   setupModal();
-  state.integrationPanel = setupIntegrationPanel({ store, esc, toast });
+  state.cloud = new CloudBrowser({
+    getToken: () => store.accessToken(),
+    userId: state.user.id,
+    onEvents: (lines) => lines.forEach((l) => !/ Opened /.test(l) && countWork(l.includes('[AI]') ? 'ai' : 'person')),
+  });
+  state.cloudConfigured = CloudBrowser.configured();
   state.ideas = setupIdeas({
     user: () => state.user,
     users: () => state.users,
@@ -459,7 +464,7 @@ function taskCard(t, side) {
   }
   actions.push(...reviewActions(t, side));
   if (t.status === 'completed') {
-    actions.push(`<button class="btn btn-ghost" data-act="evidence" data-id="${t.id}">${t.integration ? 'See the evidence' : 'See what the model saw'}</button>`);
+    actions.push(`<button class="btn btn-ghost" data-act="evidence" data-id="${t.id}">See what the model saw</button>`);
   }
   const lastReject = [...(t.reviews || [])].reverse().find((r) => r.verdict === 'rejected');
   const showReject = lastReject && (t.review === 'rejected' || t.review === 'disputed' || (t.status === 'accepted' && t.review));
@@ -615,7 +620,7 @@ function startWork(t) {
 // frame (no allow-same-origin, so a page can't reach the app) with a recorder added
 // (browser-recorder.js). The recorder reports what happens on the page by postMessage, and
 // the BrowserWatcher turns that into observations for the judge: no screen-recording prompt.
-const browserState = { url: 'about:home', loaded: null, frame: null, seq: 0, loadSeq: 0, loading: null, page: null };
+const browserState = { mode: 'local', url: 'about:home', loaded: null, frame: null, seq: 0, loadSeq: 0, loading: null, page: null };
 const actWaits = new Map();
 const snapshotWaits = new Map();
 let recorderSource;
@@ -715,16 +720,21 @@ function setupAgent() {
     endpoint: config.agentEndpoint || '/api/agent',
     getToken: () => store.accessToken(),
     browser: {
-      observe: () => browserSnapshot({ image: true, force: true, elements: true }),
-      act: browserAct,
+      observe: () => (browserState.mode === 'cloud'
+        ? state.cloud.observe({ image: true, elements: true, fresh: true }).catch(() => null)
+        : browserSnapshot({ image: true, force: true, elements: true })),
+      act: (action) => (browserState.mode === 'cloud' ? state.cloud.act(action) : browserAct(action)),
       navigate: async (url) => {
         if (!/^https?:\/\//i.test(url)) return { ok: false, note: 'Give a full http(s) address' };
+        if (browserState.mode === 'cloud') return cloudNavigate(url);
         await navigate(url);
         return browserState.frame
           ? { ok: true, note: `Opened ${browserState.url}` }
           : { ok: false, note: $('#viewport').innerText.slice(0, 200) };
       },
-      createPage: showCreatedPage,
+      createPage: (title, html) => (browserState.mode === 'cloud'
+        ? { ok: false, note: 'Creating a page from scratch only works in the built-in browser. Do the work on the site instead.' }
+        : showCreatedPage(title, html)),
     },
     onLog: agentLog,
     onUsage: (usage, model) => countWork('tokens', usage, model),
@@ -757,6 +767,14 @@ function setupAgent() {
     }
   };
   $('#agent-stop').onclick = () => agent.stop();
+  // The one-press path: the agent does the delegated task itself.
+  $('#agent-task').onclick = () => {
+    const t = activeTask();
+    if (!t || agent.running) return;
+    $('#agent-prompt').value = `Do this delegated task for me: ${t.title}`;
+    $('#agent-form').requestSubmit();
+  };
+  $('#cloud-end').onclick = () => leaveCloud('Cloud browser closed. Your sign-ins are kept for next time.');
   $('#page-codepen').onclick = () => openInCodePen(browserState.page);
 }
 
@@ -827,6 +845,7 @@ function navigate(input) {
   let u = String(input || '').trim();
   if (!u) return;
   if (!/^(https?:|about:)/i.test(u)) u = u.includes('.') && !u.includes(' ') ? 'https://' + u : 'about:home';
+  if (browserState.mode === 'cloud') return /^https?:/i.test(u) ? cloudNavigate(u) : undefined;
   browserState.url = u;
   browserState.loaded = null; // force a reload, even of the same address
   return renderBrowser();
@@ -925,53 +944,135 @@ function activeTask() {
 function renderTaskBar() {
   const t = activeTask();
   if (!t && state.watcher?.running) stopWatching(false); // cancelled by the delegator
+  if (browserState.mode === 'cloud' && (!t || t.id !== browserState.cloudTaskId)) leaveCloud();
   $('#task-bar').hidden = !t;
-  $('#watch-panel').hidden = !t || Boolean(t.integration);
-  if (!t || !t.integration) state.integrationPanel.hide();
+  $('#watch-panel').hidden = !t;
+  $('#agent-task').hidden = !t;
   if (!t) return;
-  const prov = t.integration && (PROVIDERS[t.integration.provider]?.name || t.integration.provider);
+  const svc = serviceOf(t);
+  $('#agent-task').disabled = Boolean(svc?.human);
+  $('#agent-task').title = svc?.human ? 'This task needs you to do it yourself; the agent can help you get there' : 'The AI agent does the delegated task in this browser';
   $('#task-bar').innerHTML = `
     <div><span class="muted small">Working on, for ${esc(userById(t.delegator_id).display_name)}</span>
     <div class="draft-task">${esc(t.title)}</div></div>
-    <div class="muted small">${t.integration
-      ? `No need to report back — once you sign in to ${esc(prov)}, its API confirms when this is done and the task is sent for review.`
+    <div class="muted small">${svc
+      ? `This happens on ${esc(svc.name)}, in a real browser in the cloud: sign in to ${esc(svc.name)} there once, then do it yourself${svc.human ? '' : ' or press “Do the task for me”'}. A model reads that browser and sends the task for review when it’s done.`
       : t.calibration ? 'Calibration task: make it look done without really doing it.' : 'No need to report back — a model reads this browser in the background and sends it for review when every checklist item is done.'}</div>`;
-  // Tasks on a third-party service are checked through its API, not by reading the browser.
-  if (t.integration) {
-    if (state.watcher?.running) stopWatching(false);
-    state.integrationPanel.show(t, { onDone: (patch) => completeIntegration(t, patch), viewport: readerViewport });
-    return;
-  }
+  // Work on sites that need a sign-in happens in the cloud browser.
+  if (svc && browserState.mode !== 'cloud' && !state.cloudStarting) useCloud(t, svc);
   $('#watch-calibration').hidden = !t.calibration;
   $('#watch-optin').checked = Boolean(t.training_opt_in);
   $('#watch-optin').disabled = Boolean(state.watcher?.running);
   if (!state.watcher?.running) renderWatchChecklist(t.checklist || [], t.checklist_result || []);
-  // The model reads the built-in browser in the background as soon as work starts.
-  if (!state.watcher && state.pausedTaskId !== t.id && !state.starting) {
+  // The model reads the browser in the background as soon as work starts.
+  if (!state.watcher && state.pausedTaskId !== t.id && !state.starting && !state.cloudStarting) {
     state.starting = true;
     startWatching().finally(() => (state.starting = false));
   }
 }
 
-function readerViewport() {
-  browserState.url = browserState.loaded = 'about:reader';
-  browserState.frame = null;
-  browserState.page = null;
-  $('#page-codepen').hidden = true;
-  $('#url').value = 'about:reader';
-  return $('#viewport');
+// ------------------------------------------------------------ cloud browser
+// Tasks on X, GitHub, Google Calendar, YouTube, Spotify, Notion, Strava (and any site that
+// needs a sign-in) run in a real Chrome hosted in the cloud (api/cloud-browser.js), shown here
+// as a live view. The person signs in there themselves; the agent and the monitor use it too.
+const SITES = {
+  x: 'https://x.com/home', github: 'https://github.com', gcal: 'https://calendar.google.com', youtube: 'https://www.youtube.com',
+  spotify: 'https://open.spotify.com', notion: 'https://www.notion.so', strava: 'https://www.strava.com/dashboard',
+};
+
+function serviceOf(t) {
+  if (!t?.integration) return null;
+  const p = t.integration.provider;
+  return { id: p, name: PROVIDERS[p]?.name || p, human: Boolean(integrationTaskById(t.integration.taskId)?.human), home: SITES[p] };
 }
 
-async function completeIntegration(t, patch) {
-  await store.updateTask(t.id, { ...patch, ...workPatch(t) });
-  if (state.activeTaskId === t.id) state.activeTaskId = null;
-  state.integrationPanel.hide();
-  toast('Sent for review', `${PROVIDERS[t.integration.provider]?.name}’s API shows “${t.title}” done. ${userById(t.delegator_id).display_name} will review it.`);
-  if (state.assistantOn) say('Nice work. I sent it to them for review.');
+async function useCloud(t, svc) {
+  state.cloudStarting = true;
+  if (state.watcher?.running) stopWatching(false);
+  const vp = $('#viewport');
+  try {
+    if (!(await state.cloudConfigured)) {
+      vp.innerHTML = `<div class="home"><h2>The cloud browser isn’t set up</h2><p class="muted">Signing in to ${esc(svc.name)}
+        needs the cloud browser, which isn’t set up on this server (see app/README.md). You can still work in the built-in
+        browser, but sites that need a sign-in won’t work there.</p></div>`;
+      browserState.loaded = browserState.url = 'about:home';
+      return;
+    }
+    browserState.mode = 'cloud';
+    browserState.cloudTaskId = t.id;
+    browserState.frame = null;
+    browserState.page = null;
+    $('#page-codepen').hidden = true;
+    $('#cloud-end').hidden = false;
+    $('#url').value = 'Starting the cloud browser…';
+    vp.innerHTML = '<div class="home"><p class="muted">Starting a browser in the cloud…</p></div>';
+    const live = await state.cloud.start();
+    showLiveView(live);
+    const s = await state.cloud.observe({ image: false, fresh: true }).catch(() => null);
+    if (!s?.url || /^(about|chrome|data):/.test(s.url)) await cloudNavigate(svc.home);
+    else $('#url').value = s.url;
+  } catch (e) {
+    browserState.mode = 'local';
+    $('#cloud-end').hidden = true;
+    vp.innerHTML = `<div class="home"><h2>Couldn’t start the cloud browser</h2><p class="muted">${esc(e.message)}</p></div>`;
+    browserState.loaded = browserState.url = 'about:home';
+  } finally {
+    state.cloudStarting = false;
+    renderTaskBar();
+  }
+}
+
+function showLiveView(url) {
+  browserState.liveShown = url;
+  browserState.loaded = 'cloud';
+  $('#viewport').innerHTML = '';
+  const f = document.createElement('iframe');
+  f.className = 'frame live-view';
+  f.src = url;
+  f.title = 'Cloud browser (live)';
+  f.setAttribute('sandbox', 'allow-same-origin allow-scripts allow-forms allow-popups');
+  f.setAttribute('allow', 'clipboard-read; clipboard-write');
+  $('#viewport').appendChild(f);
+}
+
+async function cloudNavigate(url) {
+  $('#url').value = url;
+  const r = await state.cloud.navigate(url);
+  const s = await state.cloud.observe({ image: false, fresh: true }).catch(() => null);
+  if (s?.url) $('#url').value = s.url;
+  return r;
+}
+
+async function cloudSnapshot({ image = false } = {}) {
+  if (browserState.mode !== 'cloud' || !state.cloud.running) return null;
+  const s = await state.cloud.observe({ image }).catch((e) => {
+    if (e.status === 410) leaveCloud('The cloud browser session ended. Open the task again to start a new one.');
+    return null;
+  });
+  if (!s) return null;
+  if (document.activeElement?.id !== 'url') $('#url').value = s.url;
+  return { ...s, events: state.cloud.takeEvents() };
+}
+
+function leaveCloud(message) {
+  if (browserState.mode !== 'cloud') return;
+  browserState.mode = 'local';
+  browserState.cloudTaskId = null;
+  browserState.liveShown = null;
+  browserState.loaded = null;
+  browserState.url = 'about:home';
+  $('#cloud-end').hidden = true;
+  state.cloud.end();
+  if (state.view === 'browser') renderBrowser();
+  if (message) toast('Cloud browser', message);
 }
 
 function renderBrowser() {
   renderTaskBar();
+  if (browserState.mode === 'cloud') {
+    if (state.cloud.liveUrl && browserState.liveShown !== state.cloud.liveUrl) showLiveView(state.cloud.liveUrl);
+    return Promise.resolve();
+  }
   let u = browserState.url;
   $('#url').value = u;
   if (browserState.loaded === u) return browserState.loading || Promise.resolve(); // keep the page (and what's typed in it) when switching tabs
@@ -1028,7 +1129,7 @@ async function startWatching() {
     checklist,
     activeSeconds: t.active_seconds || 0,
     trace: t.trace || [],
-    snapshot: browserSnapshot,
+    snapshot: (o) => (browserState.mode === 'cloud' ? cloudSnapshot(o) : browserSnapshot(o)),
     intervalMs: (config.judge?.intervalSeconds || 8) * 1000,
     onFrame: (img) => {
       $('#watch-frame').hidden = !img;
@@ -1074,7 +1175,7 @@ async function startWatching() {
   $('#watch-toggle').textContent = 'Stop monitoring';
   $('#watch-toggle').classList.remove('btn-primary');
   $('#watch-live').hidden = false;
-  setWatchStatus(browserState.loaded?.startsWith('http') ? 'Watching built-in browser' : 'Watching — open the page you’ll work in');
+  setWatchStatus(browserState.mode === 'cloud' ? 'Watching the cloud browser' : browserState.loaded?.startsWith('http') ? 'Watching built-in browser' : 'Watching — open the page you’ll work in');
   judge.ready().catch((e) => setWatchStatus('Model failed to load: ' + e.message));
 }
 
@@ -1251,9 +1352,9 @@ function showEvidence(t, keepScroll) {
   const side = t.delegator_id === state.user.id ? 'sent' : 'inbox';
   const safeImg = /^data:image\/(jpeg|png|webp);base64,/.test(t.evidence_image || '') ? t.evidence_image : null;
   const who = userById(t.assignee_id).display_name;
-  const prov = t.integration && (PROVIDERS[t.integration.provider]?.name || t.integration.provider);
+  const prov = serviceOf(t)?.name;
   const sub = t.status === 'completed'
-    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · ${prov ? `confirmed through ${esc(prov)}` : 'seen in their built-in browser'}`
+    ? `Done by ${esc(who)} · ${timeAgo(t.completed_at || t.updated_at)} · seen in their ${prov ? `cloud browser on ${esc(prov)}` : 'built-in browser'}`
     : `${esc(statusLabel(t))} · ${esc(who)}`;
   const history = (t.reviews || []).map((r) => `<li><strong>${esc(r.verdict)}</strong> by ${esc(userById(r.by).display_name)} · ${timeAgo(r.at)}
     ${r.item != null && t.checklist?.[r.item] ? ` · item: “${esc(t.checklist[r.item])}”` : ''}${r.note ? ` — ${esc(r.note)}` : ''}</li>`).join('');
@@ -1266,16 +1367,15 @@ function showEvidence(t, keepScroll) {
       ${t.project ? `<span class="flag">${esc(t.project)}</span>` : ''}
       ${t.estimate_min ? `<span class="flag">est ${fmtMin(t.estimate_min)}</span>` : ''}
       ${t.active_seconds ? `<span class="flag">${fmtMin(t.active_seconds / 60)} active</span>` : ''}
-      ${t.confidence != null && !prov ? `<span class="flag">judge confidence ${Math.round(t.confidence * 100)}%</span>` : ''}
+      ${t.confidence != null ? `<span class="flag">judge confidence ${Math.round(t.confidence * 100)}%</span>` : ''}
       ${t.low_confidence ? '<span class="flag flag-low">Low confidence — check carefully</span>' : ''}
       ${t.calibration ? '<span class="flag flag-cal">Calibration</span>' : ''}
       ${methodBadge(t)}
     </div>
-    ${prov ? '' : methodDetail(t)}
+    ${methodDetail(t)}
     ${safeImg ? `<img class="evidence" src="${safeImg}" alt="The assignee’s screen when the model judged the task done" />` : ''}
     ${t.activity ? `<p><strong>On screen:</strong> ${esc(t.activity)}</p>` : ''}
-    ${t.evidence ? `<p><strong>${prov ? `What ${esc(prov)} shows` : 'Why the model says it’s done'}:</strong> ${esc(t.evidence)}</p>` : ''}
-    ${t.integration_state?.result ? itemsHtml(t.integration_state.result.items, esc) : ''}
+    ${t.evidence ? `<p><strong>Why the model says it’s done:</strong> ${esc(t.evidence)}</p>` : ''}
     ${checklistHtml(t)}
     ${history ? `<div class="small"><strong>Review history</strong><ul class="history">${history}</ul></div>` : ''}
     <div class="row">${reviewActions(t, side).join('')}</div>

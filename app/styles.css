@@ -372,15 +372,5 @@ table.data td .avatar { width: 20px; height: 20px; font-size: .55rem; vertical-a
 .kind-integration .badge-kind.provider-strava { background: rgba(251, 146, 60, .15); color: #fdba74; }
 .int-preview { padding: .7rem .9rem; }
 .int-preview p { margin: .3rem 0 0; }
-.int-items { margin: .4rem 0 0; padding-left: 1.1rem; max-height: 14rem; overflow: auto; }
-.int-items li { margin: .15rem 0; overflow-wrap: anywhere; }
-.int-items a { color: var(--violet-2); }
-.x-reader { padding: 1rem; display: flex; flex-direction: column; gap: .6rem; overflow: auto; height: 100%; }
-.x-reader-head { position: sticky; top: 0; background: var(--bg); padding: .3rem 0; }
-.x-post { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; transition: border-color .3s; }
-.x-post p { margin: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.x-post.read { border-color: rgba(52, 211, 153, .5); }
-.x-post a { color: var(--violet-2); margin-left: .4rem; }
-.x-read-mark { color: var(--green); margin-left: .4rem; }
-.x-label select, .x-label input { font: inherit; }
-.x-label input { flex: 1; min-width: 8rem; }
+#cloud-end, #agent-task { white-space: nowrap; }
+.frame.live-view { background: #000; }
