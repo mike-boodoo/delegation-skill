@@ -120,10 +120,10 @@
 
           <aside id="watch-panel" class="card watch" hidden>
             <h2>Screen reader</h2>
-            <p class="muted small">Share the tab, window or screen you work in. A vision model reads it every few seconds,
-              reports progress, and completes the task when it sees the result working.
-              Frames go only to the model; the final frame is shared with the person who delegated, as proof.</p>
-            <button id="watch-toggle" class="btn btn-primary">Start sharing screen</button>
+            <p class="muted small">The built-in browser is monitored directly. A model reads page state and browser activity
+              in the background and completes the task when the criteria are met.</p>
+            <button id="watch-toggle" class="btn btn-primary">Start monitoring browser</button>
+            <button id="watch-share" class="btn btn-ghost" type="button">Advanced: share another screen/tab</button>
             <div id="watch-status" class="small watch-status">Not sharing</div>
             <div id="watch-live" hidden>
               <img id="watch-frame" class="watch-frame" alt="Latest frame sent to the model" />

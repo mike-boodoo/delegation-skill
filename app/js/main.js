@@ -2,7 +2,7 @@ import { createStore } from './store.js';
 import { parseDelegation, parseYesNo, buildPacket } from './intent.js';
 import { Listener, speak, speechSupported } from './voice.js';
 import { createJudge } from './judge.js';
-import { ScreenWatcher } from './watcher.js';
+import { BrowserWatcher, ScreenWatcher } from './watcher.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -410,6 +410,7 @@ function setupBrowser() {
     if (u.startsWith('http')) window.open(u, '_blank', 'noopener');
   };
   $('#watch-toggle').onclick = () => (state.watcher?.running ? stopWatching(true) : startWatching());
+  $('#watch-share').onclick = () => (state.watcher?.running ? stopWatching(true) : startScreenSharing());
 }
 
 function navigate(input) {
@@ -474,6 +475,61 @@ function setWatchStatus(text) {
 async function startWatching() {
   const t = activeTask();
   if (!t) return;
+  const frame = $('#viewport iframe');
+  if (!frame) return setWatchStatus('Open a page in the built-in browser first.');
+  const judge = await getJudge();
+  $('#watch-model').textContent = judge.name;
+  const watcher = new BrowserWatcher({
+    judge,
+    task: t.title,
+    browser: frame,
+    intervalMs: (config.judge?.intervalSeconds || 8) * 1000,
+    onFrame: (img, text) => {
+      $('#watch-activity').textContent = text?.slice(0, 500) || '';
+    },
+    onVerdict: (v, streak) => {
+      setWatchStatus(streak ? `Looks done — confirming (${streak}/2)…` : 'Watching');
+      $('#watch-activity').textContent = v.activity;
+      $('#watch-bar').style.width = Math.max(3, v.progress) + '%';
+      store.updateTask(t.id, { activity: v.activity, progress: v.progress }).catch(() => {});
+    },
+    onComplete: async (v, evidenceImage) => {
+      setWatchStatus('Task complete');
+      try {
+        await store.updateTask(t.id, {
+          status: 'completed',
+          activity: v.activity,
+          progress: 100,
+          evidence: v.evidence,
+          evidence_image: evidenceImage,
+        });
+        state.activeTaskId = null;
+        toast('Task complete', `The model saw “${t.title}” finished. ${userById(t.delegator_id).display_name} has been notified.`);
+        if (state.assistantOn) say('Nice work. I let them know it’s done.');
+      } catch (e) {
+        toast('Couldn’t save completion', e.message);
+      }
+    },
+    onError: (e) => setWatchStatus('Model error: ' + e.message + ' — retrying'),
+    onStop: () => {
+      $('#watch-toggle').textContent = 'Start monitoring browser';
+      $('#watch-toggle').classList.add('btn-primary');
+      $('#watch-live').hidden = true;
+      if ($('#watch-status').textContent.startsWith('Watching')) setWatchStatus('Browser monitoring stopped');
+    },
+  });
+  await watcher.start();
+  state.watcher = watcher;
+  $('#watch-toggle').textContent = 'Stop monitoring';
+  $('#watch-toggle').classList.remove('btn-primary');
+  $('#watch-live').hidden = false;
+  setWatchStatus('Watching built-in browser');
+  judge.ready().catch((e) => setWatchStatus('Model failed to load: ' + e.message));
+}
+
+async function startScreenSharing() {
+  const t = activeTask();
+  if (!t) return;
   if (!navigator.mediaDevices?.getDisplayMedia) {
     return setWatchStatus('Screen sharing isn’t supported in this browser. Use desktop Chrome, Edge or Firefox.');
   }
@@ -502,37 +558,32 @@ async function startWatching() {
           evidence_image: evidenceImage,
         });
         state.activeTaskId = null;
-        toast('Task complete', `The model saw “${t.title}” finished. ${userById(t.delegator_id).display_name} has been notified.`);
-        if (state.assistantOn) say('Nice work. I let them know it’s done.');
+        toast('Task complete', `The model saw “${t.title}” finished.`);
       } catch (e) {
         toast('Couldn’t save completion', e.message);
       }
     },
-    onError: (e) => setWatchStatus('Model error: ' + e.message + ' — retrying'),
-    onStop: () => {
-      $('#watch-toggle').textContent = 'Start sharing screen';
-      $('#watch-toggle').classList.add('btn-primary');
-      $('#watch-live').hidden = true;
-      if ($('#watch-status').textContent === 'Watching') setWatchStatus('Screen sharing stopped');
-    },
+    onError: (e) => setWatchStatus(`Model error: ${e.message} — retrying`),
   });
   try {
     await watcher.start();
   } catch (e) {
-    return setWatchStatus(e.name === 'NotAllowedError' ? 'Screen sharing was cancelled.' : 'Couldn’t start: ' + e.message);
+    return setWatchStatus(e.name === 'NotAllowedError' ? 'Screen sharing was cancelled.' : `Couldn’t start: ${e.message}`);
   }
   state.watcher = watcher;
-  $('#watch-toggle').textContent = 'Stop sharing';
-  $('#watch-toggle').classList.remove('btn-primary');
+  $('#watch-toggle').textContent = 'Stop';
   $('#watch-live').hidden = false;
-  setWatchStatus('Watching');
-  judge.ready().catch((e) => setWatchStatus('Model failed to load: ' + e.message));
+  setWatchStatus('Watching shared screen');
 }
 
 function stopWatching(byUser) {
   state.watcher?.stop();
   state.watcher = null;
-  if (byUser) setWatchStatus('Paused. Start sharing again to continue.');
+  if (byUser) {
+    $('#watch-toggle').textContent = 'Start monitoring browser';
+    $('#watch-toggle').classList.add('btn-primary');
+    setWatchStatus('Paused. Start monitoring or sharing again to continue.');
+  }
 }
 
 // ---------------------------------------------------------------- modal
