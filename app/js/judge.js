@@ -8,7 +8,8 @@
 //   auto    claude when the server reports it is configured, otherwise local.
 //
 // Every backend resolves to the same verdict shape:
-//   { activity: string, progress: 0-100, completed: boolean, confidence: 0-1, evidence: string }
+//   { activity: string, progress: 0-100, completed: boolean, confidence: 0-1, evidence: string,
+//     checklist: [{ met: boolean, evidence: string }] }  (one entry per checklist item, may be empty)
 
 export function clampVerdict(v) {
   const num = (x, lo, hi, d) => (Number.isFinite(+x) ? Math.min(hi, Math.max(lo, +x)) : d);
@@ -18,6 +19,8 @@ export function clampVerdict(v) {
     completed: Boolean(v?.completed),
     confidence: num(v?.confidence, 0, 1, 0),
     evidence: String(v?.evidence || '').slice(0, 500),
+    checklist: (Array.isArray(v?.checklist) ? v.checklist : []).slice(0, 8)
+      .map((c) => ({ met: Boolean(c?.met), evidence: String(c?.evidence || '').slice(0, 200) })),
   };
 }
 
@@ -30,12 +33,12 @@ class ClaudeJudge {
 
   async ready() {}
 
-  async judge({ task, image, text, history }) {
+  async judge({ task, doneWhen, checklist, image, text, history }) {
     const token = await this.getToken?.();
     const res = await fetch(this.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ task, image, text, history }),
+      body: JSON.stringify({ task, doneWhen, checklist, image, text, history }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `Judge failed (${res.status})`);
@@ -74,9 +77,9 @@ class LocalJudge {
     });
   }
 
-  async judge({ task, image, text }) {
+  async judge({ task, doneWhen, checklist, image, text }) {
     await this.ready();
-    return clampVerdict(await this.call({ type: 'judge', task, image, text }));
+    return clampVerdict(await this.call({ type: 'judge', task, doneWhen, checklist, image, text }));
   }
 }
 

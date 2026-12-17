@@ -101,6 +101,18 @@ class SupabaseStore {
     return data;
   }
 
+  // Training frames: only stored when the assignee opted in for that task (RLS enforces it).
+  async saveFrame(taskId, idx, tMs, image) {
+    const { error } = await this.sb.from('task_frames').insert({ task_id: taskId, idx, t_ms: Math.round(tMs), image });
+    if (error) throw error;
+  }
+
+  async listFrames(taskId) {
+    const { data, error } = await this.sb.from('task_frames').select('idx,t_ms,image').eq('task_id', taskId).order('idx');
+    if (error) throw error;
+    return data;
+  }
+
   subscribe() {
     this.sb
       .channel('tasks-' + this.user.id)
@@ -126,6 +138,7 @@ class SupabaseStore {
 const K_USERS = 'ds_demo_users';
 const K_TASKS = 'ds_demo_tasks';
 const K_ME = 'ds_demo_me'; // sessionStorage: one user per tab
+const demoFrames = new Map();
 
 class DemoStore {
   constructor() {
@@ -207,13 +220,30 @@ class DemoStore {
     const task = {
       id: fields.id || uid(),
       status: 'pending',
+      done_when: null,
+      project: null,
+      checklist: null,
+      estimate_min: null,
+      calibration: false,
+      ...fields,
+      // Like the database's insert guard: results, labels and timing never come from the client.
       activity: null,
       progress: 0,
       evidence: null,
       evidence_image: null,
-      ...fields,
+      checklist_result: null,
+      trace: null,
+      active_seconds: 0,
+      confidence: null,
+      low_confidence: false,
+      training_opt_in: false,
+      review: null,
+      reviews: [],
+      accepted_at: null,
+      completed_at: null,
+      reviewed_at: null,
       delegator_id: this.user.id,
-      created_at: now,
+      created_at: fields.created_at || now,
       updated_at: now,
     };
     this.write(K_TASKS, [task, ...this.read(K_TASKS)]);
@@ -224,9 +254,37 @@ class DemoStore {
     const tasks = this.read(K_TASKS);
     const i = tasks.findIndex((t) => t.id === id);
     if (i < 0) throw new Error('Task not found');
-    tasks[i] = { ...tasks[i], ...patch, updated_at: new Date().toISOString() };
+    const old = tasks[i];
+    const now = new Date().toISOString();
+    const next = { ...old, ...patch, updated_at: now };
+    // Timing, as the database trigger sets it.
+    next.accepted_at = old.status === 'pending' && next.status === 'accepted' ? now : old.accepted_at || null;
+    next.completed_at = next.status === 'completed' && old.status !== 'completed' ? now : old.completed_at || null;
+    next.reviewed_at = next.review && next.review !== old.review ? now : old.reviewed_at || null;
+    tasks[i] = next;
     this.write(K_TASKS, tasks);
     return tasks[i];
+  }
+
+  // Demo frames stay in this tab's memory (localStorage is too small for images).
+  async saveFrame(taskId, idx, tMs, image) {
+    const list = demoFrames.get(taskId) || [];
+    list[idx] = { idx, t_ms: Math.round(tMs), image };
+    demoFrames.set(taskId, list);
+  }
+
+  async listFrames(taskId) {
+    return (demoFrames.get(taskId) || []).filter(Boolean);
+  }
+
+  // Sample history so the Board's velocity charts have something to show in demo mode.
+  async addSampleTasks(rows) {
+    const tasks = this.read(K_TASKS);
+    this.write(K_TASKS, [...rows, ...tasks]);
+  }
+
+  async removeSampleTasks() {
+    this.write(K_TASKS, this.read(K_TASKS).filter((t) => !t.sample));
   }
 
   onChange(cb) {

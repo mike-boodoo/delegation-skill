@@ -43,40 +43,53 @@ async function ask(image, question, maxTokens) {
   return text.trim();
 }
 
-async function judge(task, dataUrl) {
+async function judge(task, doneWhen, checklist, dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
   const image = await RawImage.fromBlob(blob);
   const activity = await ask(image, 'In one sentence, describe what the person is doing on this screen.', 60);
   const answer = await ask(
     image,
-    `The person was asked to: "${task}". Does this screen show that task finished and working? Answer only yes or no.`,
+    `The person was asked to: "${task}".` +
+      (doneWhen ? ` It is done when: ${doneWhen}` : '') +
+      ' Does this screen show that task finished and working? Answer only yes or no.',
     4,
   );
   const yes = /^\s*yes/i.test(answer);
+  // Check items one by one only once the whole looks done (each question costs a generation).
+  const items = [];
+  for (const item of yes ? checklist || [] : []) {
+    const a = await ask(image, `Does this screen show: "${item}"? Answer only yes or no.`, 4);
+    items.push({ met: /^\s*yes/i.test(a), evidence: `Model answered "${a}"` });
+  }
+  const allMet = items.every((c) => c.met);
+  const met = items.filter((c) => c.met).length;
   return {
     activity,
-    progress: yes ? 100 : 50,
-    completed: yes,
-    confidence: yes ? 0.75 : 0.5,
+    progress: yes ? (items.length ? Math.round(50 + (50 * met) / items.length) : 100) : 50,
+    completed: yes && allMet,
+    confidence: yes ? (allMet ? 0.75 : 0.6) : 0.5,
     evidence: yes ? `Model answered "${answer}" for: ${activity}` : '',
+    checklist: (checklist || []).map((_, i) => items[i] || { met: false, evidence: 'Not checked yet' }),
   };
 }
 
-async function judgeText(task, text) {
+async function judgeText(task, doneWhen, checklist, text) {
   const prompt = processor.apply_chat_template(
-    [{ role: 'user', content: [{ type: 'text', text: `Built-in browser state:\n${text.slice(0, 12000)}\n\nTask: ${task}\nDescribe what is happening and whether the task is finished. Answer with activity only.` }] }],
+    [{ role: 'user', content: [{ type: 'text', text: `Built-in browser state:\n${text.slice(0, 12000)}\n\nTask: ${task}\n${doneWhen ? `Done when: ${doneWhen}\n` : ''}Describe what is happening and whether the task is finished. Answer with activity only.` }] }],
     { add_generation_prompt: true },
   );
   const inputs = await processor(prompt);
   const out = await model.generate({ ...inputs, max_new_tokens: 120, do_sample: false });
   const [answer] = processor.batch_decode(out.slice(null, [inputs.input_ids.dims.at(-1), null]), { skip_special_tokens: true });
-  const completed = /\b(finished|complete|done)\b/i.test(answer) && /\b(yes|finished|complete|done)\b/i.test(answer);
+  const completed = !(checklist || []).length && /\b(finished|complete|done)\b/i.test(answer) && /\b(yes|finished|complete|done)\b/i.test(answer);
   return {
     activity: answer.trim().slice(0, 300),
     progress: completed ? 100 : 50,
     completed,
     confidence: completed ? 0.65 : 0.5,
     evidence: answer.trim().slice(0, 500),
+    // Text mode can't check items one by one; a checklist keeps the task open for review.
+    checklist: (checklist || []).map(() => ({ met: false, evidence: 'Not checked in text mode' })),
   };
 }
 
@@ -89,7 +102,9 @@ self.onmessage = async ({ data }) => {
       self.postMessage({
         type: 'result',
         id: data.id,
-        result: data.image ? await judge(data.task, data.image) : await judgeText(data.task, data.text || ''),
+        result: data.image
+          ? await judge(data.task, data.doneWhen, data.checklist, data.image)
+          : await judgeText(data.task, data.doneWhen, data.checklist, data.text || ''),
       });
     }
   } catch (e) {

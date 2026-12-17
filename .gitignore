@@ -21,3 +21,8 @@ venv/
 
 # Node
 node_modules/
+
+# ml outputs
+ml/data/
+ml/adapter/
+*.jsonl

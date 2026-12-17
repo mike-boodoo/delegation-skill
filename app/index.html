@@ -50,8 +50,10 @@
       <a href="../" class="brand">Delegation Skill</a>
       <nav class="tabs" role="tablist">
         <button class="tab" data-view="assistant">Assistant</button>
+        <button class="tab" data-view="ideas">Ideas</button>
         <button class="tab" data-view="inbox">Inbox <span id="inbox-badge" class="badge" hidden></span></button>
         <button class="tab" data-view="sent">Sent</button>
+        <button class="tab" data-view="board">Board <span id="review-badge" class="badge" hidden></span></button>
         <button class="tab" data-view="browser">Browser</button>
       </nav>
       <div class="me">
@@ -92,6 +94,34 @@
         </div>
       </section>
 
+      <!-- Ideas -->
+      <section class="view" data-view="ideas">
+        <div class="view-title">
+          <h2>Recommended tasks to delegate</h2>
+          <p class="muted small">Every task ends in something visible on screen, so the screen-reading model can confirm it’s done.
+            Use <strong>Categories</strong> to pick a field: design, writing, finance, hiring, events, teaching, coding and more.
+            <strong>Known</strong> tasks are each field’s standard deliverables (a résumé, a budget, a press release, a to-do app),
+            <strong>General</strong> ones are common work, and <strong>For you</strong> tasks come from your chatbot memory.</p>
+        </div>
+        <div id="memory-card" class="card memory"></div>
+        <div class="filters">
+          <div class="seg" role="group" aria-label="Kind">
+            <button class="active" data-kind="all">All</button>
+            <button data-kind="niche">For you</button>
+            <button data-kind="known">Known</button>
+            <button data-kind="general">General</button>
+          </div>
+          <span class="cat-pick">
+            <button type="button" id="ideas-cat-btn" class="btn btn-sm cat-btn" aria-haspopup="dialog">Categories</button>
+            <button type="button" id="ideas-cat-clear" class="cat-clear" aria-label="Show all categories" hidden>×</button>
+          </span>
+          <input id="ideas-q" type="search" placeholder="Search tasks, skills…" />
+          <select id="ideas-level" aria-label="Level"></select>
+          <span id="ideas-count" class="muted small"></span>
+        </div>
+        <div id="ideas-grid" class="ideas-grid"></div>
+      </section>
+
       <!-- Inbox -->
       <section class="view" data-view="inbox">
         <h2 class="view-title">Tasks for you</h2>
@@ -102,6 +132,32 @@
       <section class="view" data-view="sent">
         <h2 class="view-title">Tasks you delegated</h2>
         <div id="sent-list" class="task-list"></div>
+      </section>
+
+      <!-- Board -->
+      <section class="view" data-view="board">
+        <div class="view-title board-title">
+          <div>
+            <h2>Board</h2>
+            <p class="muted small">Every task, by stage. A task reaches <strong>Needs review</strong> when the screen-reading model
+              sees its checklist done; it reaches <strong>Done</strong> when the person who delegated it approves.
+              Velocity counts only that verified work.</p>
+          </div>
+          <div class="seg" id="board-mode" role="group" aria-label="View">
+            <button class="active" data-mode="board">Board</button>
+            <button data-mode="insights">Insights</button>
+          </div>
+        </div>
+        <div class="filters">
+          <select id="board-project" aria-label="Project"></select>
+          <select id="board-person" aria-label="Person"></select>
+          <span id="board-sample-note" class="flag" hidden>Showing sample data</span>
+          <span class="grow"></span>
+          <button type="button" id="board-sample" class="btn btn-sm btn-ghost" hidden>Load sample history</button>
+          <button type="button" id="board-export" class="btn btn-sm" title="Download reviewed tasks as JSONL for judge evaluation and training">Export labeled data</button>
+        </div>
+        <div id="board-cols" class="kanban"></div>
+        <div id="insights" hidden></div>
       </section>
 
       <!-- Browser -->
@@ -121,7 +177,11 @@
           <aside id="watch-panel" class="card watch" hidden>
             <h2>Screen reader</h2>
             <p class="muted small">The built-in browser is monitored directly. A model reads page state and browser activity
-              in the background and completes the task when the criteria are met.</p>
+              in the background, reports progress, and sends the task for review when it sees the result working.
+              Observations go only to the model.</p>
+            <label class="check small"><input type="checkbox" id="watch-optin" />
+              If I share another screen or tab, also keep my frames for this task to help train the judge. Optional and
+              separate: you and the person who delegated can see them, and you can delete them.</label>
             <button id="watch-toggle" class="btn btn-primary">Start monitoring browser</button>
             <button id="watch-share" class="btn btn-ghost" type="button">Advanced: share another screen/tab</button>
             <div id="watch-status" class="small watch-status">Not sharing</div>
@@ -130,6 +190,12 @@
               <div id="watch-activity" class="small"></div>
               <div class="bar"><span id="watch-bar"></span></div>
               <div class="muted small">Model: <span id="watch-model"></span></div>
+              <ul id="watch-checklist" class="checklist small"></ul>
+            </div>
+            <div id="watch-calibration" class="calibration small" hidden>
+              <strong>Calibration task.</strong> Try to make it <em>look</em> done without really doing it
+              (a screenshot of a result, a page that only looks finished). We measure whether the judge is fooled.
+              <button id="watch-fake-done" class="btn btn-sm">I’m done faking</button>
             </div>
           </aside>
         </div>
