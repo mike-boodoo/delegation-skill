@@ -15,6 +15,7 @@ import { parseDelegation, buildPacket } from './shared/intent.js';
 import { localSpec, cleanChecklist, checklistFromDone, clampMin } from './shared/spec.js';
 import { popularTasks } from './shared/catalog.js';
 import { computeMetrics, column } from './shared/metrics.js';
+import { mountDev } from './devview.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -65,18 +66,38 @@ async function renderRecCards() {
       <div class="row">${s.on
         ? `<button class="btn btn-sm" data-r="${s.paused ? 'resume' : 'pause'}">${s.paused ? 'Resume' : 'Pause'}</button><button class="btn btn-sm btn-ghost" data-r="off">Turn off</button>`
         : '<button class="btn btn-sm btn-primary" data-r="on">Turn on recording</button>'}
-        <button class="btn btn-sm btn-ghost" data-r="profile">My velocity ↗</button></div>`;
+        <button class="btn btn-sm btn-ghost" data-r="profile">My velocity ↗</button>
+        <button class="btn btn-sm btn-ghost" data-r="dev" title="See each action and which ones made tasks">Dev view${s.dev ? ' ●' : ''}</button></div>`;
     $$('[data-r]', box).forEach((b) => (b.onclick = () => recAction(b.dataset.r)));
   }
 }
 
 async function recAction(act) {
   if (act === 'profile') return chrome.tabs.create({ url: chrome.runtime.getURL('profile.html') });
+  if (act === 'dev') return showDev();
   if (act === 'on' && !confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers) with an occasional picture of the tab, and sent to the site’s model to name your tasks. The notes are dropped after that. You can pause, exclude sites or turn it off any time on the velocity page.')) return;
   await chrome.runtime.sendMessage({ type: 'rec-set', ...(act === 'on' ? { on: true, paused: false } : act === 'off' ? { on: false } : { paused: act === 'pause' }) });
   renderRecCards();
 }
 chrome.storage.onChanged.addListener((ch) => (ch.rec || ch.arbitrary) && renderRecCards());
+
+// Dev mode opens over whichever screen is showing (signed in or not) and goes back to it.
+let devView = null;
+function showDev() {
+  const back = ['#signin', '#main'].find((id) => !$(id).hidden);
+  $(back).hidden = true;
+  $('#dev').hidden = false;
+  if (!devView) {
+    devView = mountDev($('#dev'), {
+      onBack: () => {
+        $('#dev').hidden = true;
+        $(devView.back).hidden = false;
+        renderRecCards();
+      },
+    });
+  } else devView.refresh();
+  devView.back = back;
+}
 
 // ------------------------------------------------------------------ start
 async function start() {

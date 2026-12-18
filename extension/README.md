@@ -18,6 +18,13 @@ dropped and only the tasks kept: in this browser, and with the account when sign
 **My velocity** page (`profile.html`) shows arbitrary velocity, weekly credited hours, where the time went, and every
 task, with a way to remove wrong ones, exclude sites, pause or turn recording off. The badge shows REC while recording.
 
+**Dev mode** (side panel → Dev view, or `dev.html` full width): while recording, it transcribes each action beside
+a picture of the tab, live (every few seconds while the view is open). When a session is sorted into tasks, the
+model also says which transcript lines made each task; those lines are highlighted in the task's color and number,
+and everything else is marked arbitrary. Click an action to see the picture nearest to it; the film strip is
+colored by task. Transcripts and pictures (up to 160 per session, last 8 sessions) stay in this browser
+(IndexedDB, `lib/devstore.js`); nothing extra is sent to the site.
+
 Notifications (new task, accepted, declined, sent for review, approved, changes requested) and the badge come from the
 background worker, so they work with the panel closed.
 
@@ -44,6 +51,7 @@ manifest.json      MV3: side panel, module service worker, <all_urls> to read th
 background.js      watching, reporting to /api/observe, notifications, badge
 lib/recorder.js    recording for arbitrary velocity, /api/derive, syncing tasks to the account
 profile.html       My velocity: profile.js + profile.css
+devview.js         dev mode's view (side panel and dev.html); lib/devstore.js keeps its pictures and transcripts
 sidepanel.html     the panel; panel.js + panel.css
 permission.html    asks for the microphone in a tab (a side panel can't show the prompt)
 lib/api.js         site, session (refreshes itself), device and OAuth sign-in, /api and database calls

@@ -13,6 +13,7 @@
 import { api, rest, session, me } from './api.js';
 import { activeTab, read, screenshot } from './tab.js';
 import { heuristicTasks, activeSecondsBetween } from '../shared/arbitrary.js';
+import * as dev from './devstore.js';
 
 const SESSION_MAX_MS = 30 * 60e3;
 const AWAY_MS = 5 * 60e3;
@@ -20,8 +21,11 @@ const IMAGE_EVERY_MIN = 7;
 const MAX_IMAGES = 4;
 const MAX_NOTES = 22000; // characters of timeline per session
 const KEEP_TASKS = 5000;
+const FRAME_EVERY_MS = 4000; // dev mode: at most one picture per 4 s, when something changed…
+const FRAME_IDLE_MS = 15000; // …or every 15 s regardless
+const MAX_FRAMES = 160; // per session; past that, every other frame is dropped
 
-const load = async () => (await chrome.storage.local.get('rec')).rec || { on: false, paused: false, exclude: [], seg: null, pending: [] };
+const load = async () => (await chrome.storage.local.get('rec')).rec || { on: false, paused: false, dev: false, exclude: [], seg: null, pending: [] };
 const save = (rec) => chrome.storage.local.set({ rec });
 export const tasks = async () => (await chrome.storage.local.get('arbitrary')).arbitrary || [];
 const saveTasks = (list) => chrome.storage.local.set({ arbitrary: list.slice(0, KEEP_TASKS) });
@@ -42,6 +46,11 @@ const hostOf = (url) => {
 const excluded = (host, list) => list.some((x) => host === x || host.endsWith('.' + x));
 const minuteOf = (seg, t) => Math.round(((t - seg.start) / 60e3) * 2) / 2;
 const notesLength = (seg) => seg.lines.reduce((a, l) => a + l.length + 1, 0);
+// Every line keeps the time it was written, so dev mode can line it up with the pictures.
+const addLine = (seg, t, line) => {
+  seg.lines.push(line);
+  (seg.times ||= []).push(t);
+};
 
 // What the panel and the profile page show.
 export async function status() {
@@ -50,6 +59,7 @@ export async function status() {
   return {
     on: r.on,
     paused: r.paused,
+    dev: Boolean(r.dev),
     exclude: r.exclude,
     pending: r.pending.length,
     session: seg ? { start: seg.start, minutes: Math.round((seg.last - seg.start) / 60e3), activeMinutes: seg.samples.length / 2, sites: [...new Set(seg.visits.map((v) => v.host))].slice(0, 6) } : null,
@@ -57,10 +67,11 @@ export async function status() {
   };
 }
 
-export async function configure({ on, paused, exclude }) {
+export async function configure({ on, paused, exclude, dev: devMode }) {
   const r = await load();
   if (on === false && r.seg) await close(r); // keep what was recorded so far
   if (typeof on === 'boolean') r.on = on;
+  if (typeof devMode === 'boolean') r.dev = devMode;
   if (typeof paused === 'boolean') r.paused = on === false ? false : paused;
   if (Array.isArray(exclude)) r.exclude = [...new Set(exclude.map((h) => String(h).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean))].slice(0, 200);
   if (r.seg && r.paused) await close(r);
@@ -85,7 +96,22 @@ export async function tick({ flush = false } = {}) {
   }
 }
 
-async function sample(r, now) {
+// Between samples (dev mode, while the side panel shows the live transcript): write down what happened
+// since the last look, without counting time.
+export async function note() {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await load();
+    if (!r.on || r.paused || !r.dev) return;
+    await sample(r, Date.now(), { count: false });
+    await save(r);
+  } finally {
+    busy = false;
+  }
+}
+
+async function sample(r, now, { count = true } = {}) {
   const idle = await chrome.idle.queryState(60).catch(() => 'active');
   if (idle !== 'active') return;
   const win = await chrome.windows.getLastFocused().catch(() => null);
@@ -93,43 +119,49 @@ async function sample(r, now) {
   const tab = await activeTab();
   const host = tab && hostOf(tab.url);
   if (!host || excluded(host, r.exclude)) return;
-  if (!r.seg) r.seg = { id: crypto.randomUUID(), start: now, last: now, lines: [], samples: [], visits: [], inputs: {}, images: [], key: '', text: '', lastImage: -99 };
+  if (!r.seg) r.seg = { id: crypto.randomUUID(), start: now, last: now, lines: [], times: [], samples: [], visits: [], inputs: {}, images: [], key: '', text: '', lastImage: -99, dev: Boolean(r.dev), lastFrame: 0, frames: 0 };
+  if (r.dev) r.seg.dev = true;
   const seg = r.seg;
   const m = minuteOf(seg, now);
   const page = await read(tab.id, { drain: 'rec' });
   const title = (page?.title || tab.title || '').slice(0, 120);
+  // The page's own address: during a navigation the tab already shows the next one while the old page answers.
+  const url = page?.url || tab.url;
   const path = (() => {
     try {
-      return new URL(tab.url).pathname.slice(0, 80);
+      return new URL(url).pathname.slice(0, 80);
     } catch {
       return '';
     }
   })();
   const room = notesLength(seg) < MAX_NOTES;
-  const key = `${tab.url}|${title}`;
+  const linesBefore = seg.lines.length;
+  const key = `${url}|${title}`;
   if (key !== seg.key) {
-    seg.lines.push(`[+${Math.floor(m)}] Opened "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
+    addLine(seg, now, `[+${Math.floor(m)}] Opened "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
     seg.key = key;
     if (page?.text && room) {
-      seg.lines.push(`[+${Math.floor(m)}] Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+      addLine(seg, now, `[+${Math.floor(m)}] Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
     }
     seg.text = page?.text || '';
   } else if (page?.text && page.text !== seg.text) {
     const before = new Set(seg.text.split('\n').map((l) => l.trim()));
     const added = page.text.split('\n').map((l) => l.trim()).filter((l) => l && !before.has(l)).join(' / ');
-    if (added && room) seg.lines.push(`[+${Math.floor(m)}] New on the page: ${added.slice(0, 400)}`);
+    if (added && room) addLine(seg, now, `[+${Math.floor(m)}] New on the page: ${added.slice(0, 400)}`);
     seg.text = page.text;
   }
   for (const e of page?.events || []) {
     const line = e.replace(/^\S+(?:\s?[AP]M)?\s/, '');
     if (/^Opened /.test(line)) continue;
     seg.inputs[host] = (seg.inputs[host] || 0) + 1;
-    if (notesLength(seg) < MAX_NOTES + 4000) seg.lines.push(`[+${Math.floor(m)}] ${line.slice(0, 200)}`);
+    if (notesLength(seg) < MAX_NOTES + 4000) addLine(seg, now, `[+${Math.floor(m)}] ${line.slice(0, 200)}`);
   }
   if (page?.fields?.length && key !== seg.fieldsKey && room) {
-    seg.lines.push(`[+${Math.floor(m)}] Filled in: ${page.fields.slice(0, 8).join('; ').slice(0, 400)}`);
+    addLine(seg, now, `[+${Math.floor(m)}] Filled in: ${page.fields.slice(0, 8).join('; ').slice(0, 400)}`);
     seg.fieldsKey = key;
   }
+  if (seg.dev) await devFrame(seg, tab, now, seg.lines.length !== linesBefore);
+  if (!count) return;
   seg.samples.push(m);
   seg.visits.push({ min: m, host, title });
   const unreadable = !page || !page.text?.trim();
@@ -141,6 +173,38 @@ async function sample(r, now) {
     }
   }
   seg.last = now;
+}
+
+// Dev mode: a picture of the tab for the session's film strip (kept in this browser only).
+async function devFrame(seg, tab, now, changed) {
+  const since = now - (seg.lastFrame || 0);
+  if (since < FRAME_EVERY_MS || (!changed && since < FRAME_IDLE_MS)) return;
+  const data = await screenshot(tab, 480);
+  if (!data) return;
+  seg.lastFrame = now;
+  await dev.addFrame(seg.id, now, data).catch(() => {});
+  if (++seg.frames > MAX_FRAMES) {
+    await dev.thinFrames(seg.id).catch(() => {});
+    seg.frames = Math.ceil(seg.frames / 2);
+  }
+}
+
+// Which transcript lines made each task: the model's line numbers, else the lines in the task's minutes
+// (on its sites, when it names them).
+function linesOf(seg, t) {
+  if (Array.isArray(t.lines) && t.lines.length) return t.lines.filter((i) => Number.isInteger(i) && i >= 0 && i < seg.lines.length);
+  const from = seg.start + t.from_min * 60e3;
+  const to = seg.start + (t.to_min + 1) * 60e3;
+  const sites = t.sites || [];
+  let host = '';
+  const out = [];
+  seg.lines.forEach((line, i) => {
+    const o = /^\[\+\d+\] Opened ".*" (\S+?)(?:\/|$| )/.exec(line);
+    if (o) host = o[1];
+    const at = seg.times?.[i] ?? seg.start;
+    if (at >= from && at < to && (!sites.length || sites.some((h) => host === h || host.endsWith(h)))) out.push(i);
+  });
+  return out;
 }
 
 // A session ends: queue it to become tasks.
@@ -158,7 +222,7 @@ async function derivePending(r) {
   let derived;
   let by = 'local';
   try {
-    const out = await api('/api/derive', { method: 'POST', body: { timeline: seg.lines.join('\n'), images: seg.images, minutes } });
+    const out = await api('/api/derive', { method: 'POST', body: { timeline: seg.lines.map((l, i) => `L${i} ${l}`).join('\n'), images: seg.images, minutes } });
     derived = out.tasks || [];
     by = out.model || 'model';
   } catch (e) {
@@ -187,6 +251,17 @@ async function derivePending(r) {
       synced: false,
     };
   });
+  if (seg.dev) {
+    await dev.saveSession({
+      id: seg.id,
+      start: seg.start,
+      last: seg.last,
+      lines: seg.lines,
+      times: seg.times || [],
+      derived_by: by,
+      tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, lines: linesOf(seg, derived[i]) })),
+    }).catch(() => {});
+  }
   const fresh = await load(); // the session may have moved on while the model worked
   fresh.pending = fresh.pending.filter((s) => s.id !== seg.id);
   await save(fresh);
@@ -225,6 +300,7 @@ export async function setRemoved(id, removed) {
 }
 
 export async function clearAll() {
+  await dev.clearAll().catch(() => {});
   const r = await load();
   r.seg = null;
   r.pending = [];

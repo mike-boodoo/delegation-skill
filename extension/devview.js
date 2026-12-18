@@ -1,0 +1,256 @@
+// Dev mode's view: what the recorder sees, as it sees it, and afterwards which of it became tasks.
+//
+//   Live      the latest picture of the tab and the running transcript of actions (written down every few
+//             seconds while this view is open; every 30 s otherwise)
+//   Sessions  each finished session: its film strip and transcript, with the lines that made each task
+//             highlighted in that task's color and number; everything else is marked as arbitrary
+//
+// Used by the side panel (narrow) and dev.html (wide). Everything shown here stays in this browser.
+
+import * as dev from './lib/devstore.js';
+import { CATEGORY_LABEL } from './shared/arbitrary.js';
+
+// Validated categorical slots for a dark surface, in fixed order (task 1, 2, …). Each highlight also
+// carries its task number, so color is never the only cue.
+const COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+const OTHER = '#71717a';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const short = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const send = (m) => chrome.runtime.sendMessage(m);
+const strip = (line) => line.replace(/^\[\+\d+\]\s*/, '');
+
+export function mountDev(root, { wide = false, onBack } = {}) {
+  const ui = { status: null, sessions: [], open: null, onlyTasks: false, timer: null, frames: {} };
+  root.classList.add('dev', wide ? 'dev-wide' : 'dev-narrow');
+  root.innerHTML = `
+    <div class="dev-head">
+      ${onBack ? '<button class="btn btn-sm btn-ghost" data-d="back">← Back</button>' : ''}
+      <h2 class="grow">Dev mode</h2>
+      ${wide ? '' : '<button class="btn btn-sm btn-ghost" data-d="full" title="Open in a tab">Full view ↗</button>'}
+    </div>
+    <div class="dev-controls"></div>
+    <section class="dev-live"></section>
+    <h3 class="dev-h">Sessions sorted into tasks</h3>
+    <label class="small check"><input type="checkbox" data-d="only" /> Only lines that made tasks</label>
+    <div class="dev-sessions"></div>`;
+  root.querySelector('[data-d=back]')?.addEventListener('click', () => onBack());
+  root.querySelector('[data-d=full]')?.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('dev.html') }));
+  root.querySelector('[data-d=only]').onchange = (e) => {
+    ui.onlyTasks = e.target.checked;
+    renderSessions();
+  };
+
+  async function refresh() {
+    ui.status = await send({ type: 'rec-get' }).catch(() => null);
+    renderControls();
+    await renderLive();
+  }
+
+  function renderControls() {
+    const s = ui.status || {};
+    const box = root.querySelector('.dev-controls');
+    const on = s.on && !s.paused;
+    box.innerHTML = `
+      <p class="muted small">Writes down each action beside a picture of the tab while you work, then highlights the actions
+        that made up tasks, so you can see what counts and what was arbitrary. Pictures and transcripts stay in this browser.</p>
+      <div class="row">
+        <label class="small check"><input type="checkbox" data-c="dev" ${s.dev ? 'checked' : ''} /> Dev mode</label>
+        <span class="small"><span class="dot ${on ? 'on' : ''}"></span>${on ? 'Recording' : s.on ? 'Paused' : 'Recording is off'}</span>
+        <span class="grow"></span>
+        ${!s.on ? '<button class="btn btn-sm btn-primary" data-c="on">Turn on recording</button>' : ''}
+        ${s.session ? '<button class="btn btn-sm" data-c="flush">Make tasks now</button>' : ''}
+        <button class="btn btn-sm btn-ghost" data-c="clear" title="Delete dev mode’s pictures and transcripts">Clear</button>
+      </div>`;
+    box.querySelector('[data-c=dev]').onchange = async (e) => {
+      ui.status = await send({ type: 'rec-set', dev: e.target.checked });
+      refresh();
+    };
+    box.querySelector('[data-c=on]')?.addEventListener('click', async () => {
+      if (!confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers) with pictures of the tab. The site’s model gets the notes and a few pictures to name your tasks. In dev mode the transcript and pictures are also kept in this browser for you to review.')) return;
+      ui.status = await send({ type: 'rec-set', on: true, paused: false, dev: true });
+      refresh();
+    });
+    box.querySelector('[data-c=flush]')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = 'Sorting…';
+      await send({ type: 'rec-flush' });
+      await loadSessions();
+      refresh();
+    });
+    box.querySelector('[data-c=clear]').onclick = async () => {
+      if (!confirm('Delete dev mode’s pictures and transcripts? Tasks and velocity stay.')) return;
+      await dev.clearAll();
+      ui.frames = {};
+      await loadSessions();
+    };
+  }
+
+  async function renderLive() {
+    const box = root.querySelector('.dev-live');
+    const s = ui.status || {};
+    if (!s.dev) {
+      box.innerHTML = '<p class="muted small">Turn dev mode on to see the live transcript and pictures.</p>';
+      return;
+    }
+    const { rec } = await chrome.storage.local.get('rec');
+    const seg = rec?.seg;
+    const frame = seg ? await dev.lastFrame(seg.id).catch(() => null) : null;
+    const lines = seg?.lines || [];
+    const times = seg?.times || [];
+    const from = Math.max(0, lines.length - (wide ? 400 : 120));
+    box.innerHTML = `
+      <h3 class="dev-h">Live${seg ? ` · since ${clock.format(seg.start)}` : ''}</h3>
+      <div class="dev-pair">
+        <div class="dev-stage">${frame ? `<img src="${frame.data}" alt="The tab at ${esc(clock.format(frame.t))}" /><div class="stage-cap">${esc(clock.format(frame.t))}</div>` : `<div class="stage-empty">${s.on && !s.paused ? 'Waiting for activity in a tab…' : 'Not recording'}</div>`}</div>
+        <div>
+          <ol class="tx live">${lines.slice(from).map((l, i) => `<li><time>${times[from + i] ? esc(clock.format(times[from + i])) : ''}</time><span>${esc(strip(l))}</span></li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ol>
+          ${lines.length ? '<p class="muted small">Not sorted into tasks yet: that happens when the session ends (5 minutes away, or 30 minutes in) or you press “Make tasks now”.</p>' : ''}
+        </div>
+      </div>`;
+    const tx = box.querySelector('.tx.live');
+    tx.scrollTop = tx.scrollHeight;
+  }
+
+  async function loadSessions() {
+    ui.sessions = await dev.sessions().catch(() => []);
+    if (ui.open == null || !ui.sessions.some((x) => x.id === ui.open)) ui.open = ui.sessions[0]?.id || null;
+    renderSessions();
+  }
+
+  // line index -> task number (1-based, tasks only); browsing and unclaimed lines are arbitrary.
+  function lineMap(sess) {
+    const map = new Map();
+    const tasks = sess.tasks.filter((t) => t.kind === 'task');
+    tasks.forEach((t, n) => t.lines.forEach((i) => !map.has(i) && map.set(i, n)));
+    return { map, tasks };
+  }
+
+  function renderSessions() {
+    const box = root.querySelector('.dev-sessions');
+    if (!ui.sessions.length) {
+      box.innerHTML = '<p class="muted small">None yet. Sessions recorded in dev mode show up here once they’re sorted into tasks.</p>';
+      return;
+    }
+    box.innerHTML = ui.sessions.map((sess) => {
+      const { map, tasks } = lineMap(sess);
+      const open = sess.id === ui.open;
+      const pct = sess.lines.length ? Math.round((map.size / sess.lines.length) * 100) : 0;
+      return `<div class="card dev-session ${open ? 'open' : ''}" data-s="${esc(sess.id)}">
+        <button class="dev-sum" data-open="${esc(sess.id)}">
+          <b>${esc(short.format(sess.start))}–${esc(clock.format(sess.last))}</b>
+          <span class="muted small">${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${pct}% of ${sess.lines.length} actions in tasks${sess.derived_by === 'local' ? ' · sorted without a model' : ''}</span>
+        </button>
+        ${open ? sessionBody(sess, map, tasks) : ''}
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => {
+      ui.open = ui.open === b.dataset.open ? null : b.dataset.open;
+      renderSessions();
+    }));
+    const openEl = box.querySelector('.dev-session.open');
+    if (openEl) bindSession(openEl, ui.sessions.find((x) => x.id === ui.open));
+  }
+
+  function sessionBody(sess, map, tasks) {
+    const browsing = sess.tasks.filter((t) => t.kind !== 'task');
+    const legend = tasks.map((t, n) => `<li class="leg" data-task="${n}"><span class="sw" style="--c:${COLORS[n % COLORS.length]}">${n + 1}</span>
+        <span><b>${esc(t.title)}</b><span class="muted small"> · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${t.completed ? 'finished' : 'not finished'} · ${t.lines.length} action${t.lines.length === 1 ? '' : 's'}</span></span></li>`).join('')
+      + `<li class="leg"><span class="sw arb">–</span><span class="muted small">Arbitrary: actions that weren’t part of a task${browsing.length ? ` (incl. browsing: ${esc(browsing.map((b) => b.title).join('; '))})` : ''}</span></li>`;
+    const lines = sess.lines.map((l, i) => {
+      const n = map.get(i);
+      if (ui.onlyTasks && n == null) return '';
+      const c = n == null ? OTHER : COLORS[n % COLORS.length];
+      return `<li class="${n == null ? 'arb' : 'in-task'}" data-line="${i}" style="--c:${c}">
+        <time>${sess.times[i] ? esc(clock.format(sess.times[i])) : ''}</time>
+        <span class="tag">${n == null ? '' : n + 1}</span><span>${esc(strip(l))}</span></li>`;
+    }).join('');
+    return `<ul class="legend">${legend}</ul>
+      <div class="dev-pair">
+        <div>
+          <div class="dev-stage" data-stage><div class="stage-empty">Loading pictures…</div></div>
+          <div class="film" data-film></div>
+        </div>
+        <ol class="tx">${lines}</ol>
+      </div>`;
+  }
+
+  async function bindSession(el, sess) {
+    const { map } = lineMap(sess);
+    const frames = (ui.frames[sess.id] ||= await dev.frames(sess.id).catch(() => []));
+    const stage = el.querySelector('[data-stage]');
+    const film = el.querySelector('[data-film]');
+    // The task a moment belongs to: that of the last action written down at or before it.
+    const lineAt = (t) => {
+      let k = -1;
+      sess.times.forEach((x, i) => x <= t && (k = i));
+      return k;
+    };
+    // A picture's task: the one most of the actions since the previous picture belong to.
+    const taskAt = (t) => {
+      const i = frames.findIndex((f) => f.t === t);
+      const prev = i > 0 ? frames[i - 1].t : -Infinity;
+      const votes = new Map();
+      let any = false;
+      sess.times.forEach((x, k) => {
+        if (x <= prev || x > t) return;
+        any = true;
+        const n = map.get(k);
+        if (n != null) votes.set(n, (votes.get(n) || 0) + 1);
+      });
+      if (!any) return map.get(lineAt(t));
+      return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+    };
+    const show = (f, idx) => {
+      if (!f) {
+        stage.innerHTML = '<div class="stage-empty">No pictures kept for this session.</div>';
+        return;
+      }
+      const n = taskAt(f.t);
+      stage.innerHTML = `<img src="${f.data}" alt="The tab at ${esc(clock.format(f.t))}" />
+        <div class="stage-cap" style="--c:${n == null ? OTHER : COLORS[n % COLORS.length]}">${esc(clock.format(f.t))} · ${n == null ? 'arbitrary' : `task ${n + 1}`}</div>`;
+      film.querySelectorAll('.fr').forEach((x) => x.classList.toggle('sel', +x.dataset.f === idx));
+      el.querySelectorAll('.tx li').forEach((x) => x.classList.toggle('at', +x.dataset.line === lineAt(f.t)));
+    };
+    film.innerHTML = frames.map((f, i) => {
+      const n = taskAt(f.t);
+      return `<button class="fr ${n == null ? 'arb' : ''}" data-f="${i}" style="--c:${n == null ? OTHER : COLORS[n % COLORS.length]}" title="${esc(clock.format(f.t))} · ${n == null ? 'arbitrary' : `task ${n + 1}`}"><img src="${f.data}" alt="" loading="lazy" /></button>`;
+    }).join('');
+    film.querySelectorAll('.fr').forEach((b) => (b.onclick = () => show(frames[+b.dataset.f], +b.dataset.f)));
+    // Clicking an action shows the picture nearest to it.
+    el.querySelectorAll('.tx li[data-line]').forEach((li) => (li.onclick = () => {
+      const t = sess.times[+li.dataset.line];
+      if (!frames.length || !t) return;
+      let best = 0;
+      frames.forEach((f, i) => Math.abs(f.t - t) < Math.abs(frames[best].t - t) && (best = i));
+      show(frames[best], best);
+    }));
+    // Hovering a task in the legend picks out its lines.
+    el.querySelectorAll('.leg[data-task]').forEach((lg) => {
+      lg.onmouseenter = () => el.querySelector('.tx').classList.add('focus') || el.querySelectorAll('.tx li').forEach((x) => x.classList.toggle('hi', map.get(+x.dataset.line) === +lg.dataset.task));
+      lg.onmouseleave = () => el.querySelector('.tx').classList.remove('focus');
+    });
+    show(frames[0], 0);
+  }
+
+  // Live: while this view is visible and dev mode is recording, write down actions every 3 seconds.
+  function tickLive() {
+    clearInterval(ui.timer);
+    ui.timer = setInterval(async () => {
+      if (document.visibilityState !== 'visible' || root.hidden || root.closest('[hidden]')) return;
+      const s = ui.status;
+      if (!s?.dev || !s.on || s.paused) return;
+      await send({ type: 'rec-note' }).catch(() => {});
+    }, 3000);
+  }
+
+  chrome.storage.onChanged.addListener((ch) => {
+    if (ch.rec) refresh();
+    if (ch.arbitrary) loadSessions();
+  });
+  refresh();
+  loadSessions();
+  tickLive();
+  return { refresh, loadSessions };
+}

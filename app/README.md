@@ -203,7 +203,8 @@ It reports work through `/api/observe` with source `extension`, so it shares the
 **Arbitrary velocity:** with recording on, the extension writes down what the person does in Chrome and
 `/api/derive` turns each stretch into the tasks it shows, so velocity also counts work nobody delegated. It works
 without an account (on the demo site, or before signing in) and has its own page in the extension (“My velocity”).
-Math in `app/js/arbitrary.js`, server in `api/_lib/derive-core.js`, table `arbitrary_tasks`.
+Math in `app/js/arbitrary.js`, server in `api/_lib/derive-core.js`, table `arbitrary_tasks`. Its **dev mode** shows the
+transcript of actions live beside pictures of the tab, and afterwards highlights which actions made each task.
 
 ## Agent to agent: agent cards (A2A)
 

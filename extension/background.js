@@ -61,6 +61,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg.type === 'agent-events') return countAgent(msg.n || 0);
     if (msg.type === 'rec-get') return rec.status();
     if (msg.type === 'rec-set') return rec.configure(msg).then(async (st) => (await setBadge(), st));
+    if (msg.type === 'rec-note') return rec.note().then(() => true);
     if (msg.type === 'rec-tick') return rec.tick().then(rec.status);
     if (msg.type === 'rec-flush') return rec.tick({ flush: true }).then(rec.status);
     if (msg.type === 'arb-remove') return rec.setRemoved(msg.id, msg.removed !== false);
