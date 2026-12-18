@@ -2,7 +2,7 @@
 //
 // Leave these empty to use the server's settings: when Vercel has SUPABASE_URL and
 // SUPABASE_ANON_KEY, the app reads them from /api/config and turns on Google, GitHub and
-// email sign-in. With neither, it runs in demo mode (accounts and tasks stay in this browser).
+// email sign-in. Without them, nobody can sign in and the app says what to set.
 // Values here win over the server's. See app/README.md, "Run it". The anon key is safe to publish: row-level security in
 // the schema decides what each signed-in user can read and change.
 window.DELEGATION_CONFIG = {

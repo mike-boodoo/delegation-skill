@@ -2,7 +2,7 @@
 // recorders and sites. It holds their memory (interests), agent card, tasks with their verdict
 // traces and reviews, and a velocity summary. Format: portable.md.
 //
-// Pure: runs in the browser (export, import, demo -> account) and in Node (GET /api/portable?op=bundle).
+// Pure: runs in the browser (export, import) and in Node (GET /api/portable?op=bundle).
 
 import { computeMetrics } from './metrics.js';
 
@@ -94,10 +94,4 @@ export function historyFromBundle(bundle, me, knownUsers = []) {
     });
   }
   return { rows, skipped };
-}
-
-// Demo mode keeps everyone in this browser's localStorage; this turns one demo person's data into
-// a bundle, so it can be brought into a real account.
-export function demoBundle(demoUser, { users, tasks, memory, agent, site }) {
-  return buildBundle({ person: demoUser, users, tasks, memory, agent, site, mode: 'demo' });
 }

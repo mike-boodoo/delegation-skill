@@ -23,7 +23,6 @@
 // GET  /api/bundle                     -> the person's delegation bundle (portable.md)
 //
 // Env: SUPABASE_URL, SUPABASE_ANON_KEY (accounts), SUPABASE_SERVICE_ROLE_KEY (device sign-in),
-//      AUTH_PROVIDERS (default "google,github"), AUTH_EMAIL=off to hide the email link,
 //      ANTHROPIC_API_KEY (judge).
 
 import crypto from 'node:crypto';
@@ -33,7 +32,7 @@ import { deriveTasks, deriveConfigured } from './_lib/derive-core.js';
 import { applyVerdict } from '../app/js/completion.js';
 import { buildBundle } from '../app/js/portable.js';
 
-const PROVIDERS = ['google', 'github', 'azure', 'apple', 'gitlab', 'bitbucket', 'discord', 'slack_oidc', 'linkedin_oidc', 'twitter', 'facebook', 'notion', 'spotify', 'twitch', 'zoom', 'figma', 'kakao', 'keycloak', 'workos'];
+const PROVIDERS = ['google', 'github']; // plus a link sent by email
 const WORK_METHODS = ['manual', 'ai', 'ai_assisted'];
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -47,12 +46,11 @@ function origin(req) {
 
 // ------------------------------------------------------------------ config
 function authConfig() {
-  const providers = String(process.env.AUTH_PROVIDERS || 'google,github').split(',').map((s) => s.trim().toLowerCase()).filter((p) => PROVIDERS.includes(p));
   return {
     supabaseUrl: hasAuth() ? process.env.SUPABASE_URL : '',
     supabaseAnonKey: hasAuth() ? process.env.SUPABASE_ANON_KEY : '',
-    providers: hasAuth() ? providers : [],
-    email: hasAuth() && process.env.AUTH_EMAIL !== 'off',
+    providers: hasAuth() ? PROVIDERS : [],
+    email: hasAuth(),
     device: hasAuth() && hasDb(),
   };
 }
@@ -230,11 +228,12 @@ export default async function handler(req, res) {
     if (op === 'device-start' && req.method === 'POST') return res.status(200).json(await deviceStart(req, o));
     if (op === 'device-poll' && req.method === 'POST') return res.status(200).json(await devicePoll(req));
 
-    // Arbitrary velocity: open on a site without accounts (demo), otherwise for signed-in people only.
+    // Arbitrary velocity: for signed-in people.
     if (op === 'derive') {
       if (req.method === 'GET') return res.status(200).json({ configured: deriveConfigured() });
       if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-      if (hasAuth() && !(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
+      if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
+      if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
       const b = req.body || {};
       return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes }));
     }

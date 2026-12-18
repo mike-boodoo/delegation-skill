@@ -133,17 +133,15 @@ async function showSignIn(error) {
     return err(`${e.message}. Check the site address below.`);
   }
   if (!c.supabaseUrl) {
-    body.innerHTML = `<p class="small">This site runs in demo mode, without accounts, so there’s nothing to sign in to yet.
-      Arbitrary velocity below works without one; for delegating, try the demo in the app.</p>
-      <a class="btn" href="${esc(state.site)}/app/" target="_blank" rel="noopener">Open the app</a>`;
+    body.innerHTML = `<p class="small">Sign-in isn’t set up on this site yet, so there’s no account to sign in to.
+      Arbitrary velocity below still works on this computer without one.</p>`;
     return;
   }
-  const NAMES = { google: 'Google', github: 'GitHub', azure: 'Microsoft', apple: 'Apple', gitlab: 'GitLab', discord: 'Discord', slack_oidc: 'Slack', linkedin_oidc: 'LinkedIn' };
+  const NAMES = { google: 'Google', github: 'GitHub' };
   body.innerHTML = `
-    <button id="code-signin" class="btn btn-primary">Sign in with a code from the app</button>
-    <p class="muted small">Opens the app, where you’re already signed in, to approve this extension. Works with every way of signing in.</p>
     ${(c.providers || []).map((p) => `<button class="btn btn-provider" data-provider="${esc(p)}">Continue with ${esc(NAMES[p] || p)}</button>`).join('')}
-    ${(c.providers || []).length ? `<p class="muted small">Signing in here directly needs this address in the site’s Supabase redirect URLs: <code>${esc(chrome.identity.getRedirectURL())}</code></p>` : ''}
+    <button id="code-signin" class="btn">Continue with email</button>
+    <p class="muted small">Email opens the app, where you sign in with a link sent to your inbox (or are already signed in), then approve this extension with a code.</p>
     <div id="code-box" hidden></div>`;
   $$('[data-provider]', body).forEach((b) => {
     b.onclick = async () => {

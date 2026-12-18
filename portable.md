@@ -16,8 +16,7 @@ recorders), and to other sites:
 
 ## Signing in
 
-People sign in with Google, GitHub (and Microsoft, Apple, GitLab, Discord, Slack, LinkedIn, X… if
-turned on) or an emailed link. Other apps on their computer sign in with a code:
+People sign in with Google, GitHub or an emailed link. Other apps on their computer sign in with a code:
 
 ```
 POST /api/device/start   { "name": "Screen recorder on Alex's Mac" }
@@ -72,8 +71,7 @@ POST /api/derive   { "timeline": "[+0] Opened \"Q3 plan\" docs.google.com/…\n[
 ```
 
 When timeline lines start with a line number (`L7 [+3] Clicked …`), each task also returns `lines`: the line numbers
-of the actions that made it (the extension's dev mode highlights them). Open on a site without accounts (demo);
-otherwise it needs a signed-in person. Any recorder can use it, not only
+of the actions that made it (the extension's dev mode highlights them). It needs a signed-in person. Any recorder can use it, not only
 the extension. Velocity from these tasks is computed by `app/js/arbitrary.js` (rules at the top of that file).
 Signed in, the tasks are kept in the `arbitrary_tasks` table, and bundles carry them as `arbitrary_tasks`.
 
@@ -111,6 +109,3 @@ Not included: evidence images (large) and training frames.
 skipped: they can't continue without the other person on this site. The other person is matched to an
 account here by handle when there is one. Memory and the agent card are imported when the account has
 none yet. Importing the same bundle again adds nothing.
-
-**Demo mode to an account:** demo data stays in the browser. After the site has sign-in, signing in
-on the same browser offers to bring each demo person's data into the account.

@@ -10,10 +10,11 @@ app's built-in one. Same account, tasks, memory and velocity as the app (see [`p
 | **Work** | Watch the tab you work in: the background worker reads the tab in front (text, recent activity and a picture of it) and reports it to `/api/observe`. The task goes to review when the shared completion rule (`app/js/completion.js`) is met. The AI agent works in that tab too (`/api/agent`); its actions are marked `[AI]`, so the task records *done by AI*, *AI-assisted* or *done by hand*. |
 | **You** | Velocity (including tasks imported from a bundle), memory, download your delegation bundle, your agent card, sign out. |
 
-**Arbitrary velocity** (no account needed): turn recording on and work as usual. Every 30 seconds that Chrome is in
+**Arbitrary velocity** (works without an account too): turn recording on and work as usual. Every 30 seconds that Chrome is in
 use, the recorder notes the tab in front (pages, clicks and typing, never private fields; what changed in the page text;
 every few minutes a small picture of the tab). Each stretch of work, up to 30 minutes, goes to `/api/derive`, which
-names the tasks it shows; without a model on the site, one task per site is made from the notes. The notes are then
+names the tasks it shows (when signed in); signed out, or without a model on the site, one task per site is made
+from the notes. The notes are then
 dropped and only the tasks kept: in this browser, and with the account when signed in (`arbitrary_tasks`). The
 **My velocity** page (`profile.html`) shows arbitrary velocity, weekly credited hours, where the time went, and every
 task, with a way to remove wrong ones, exclude sites, pause or turn recording off. The badge shows REC while recording.
@@ -35,14 +36,15 @@ From the site: `/app/extension/` has the zip and the steps. From this folder: `c
 
 ## Sign-in
 
-- **With a code (default):** the panel starts a device sign-in (`/api/device/start`), opens the app at `#device/CODE`
-  where the person is already signed in, and polls until they allow it. Works with every provider and email links.
-- **With Google, GitHub… directly:** uses `chrome.identity.launchWebAuthFlow`. Add the extension's redirect URL,
-  `https://<extension-id>.chromiumapp.org/`, to Supabase → Authentication → URL configuration → Redirect URLs.
-  The panel shows the exact address. An unpacked extension's id depends on its folder unless `key` is set in the manifest.
+- **Google or GitHub:** `chrome.identity.launchWebAuthFlow` through the site's Supabase. The extension's ID is fixed by
+  the `key` in `manifest.json`, so its redirect URL is always `https://mcahoodgaamcbadcojjjnhodddhamigo.chromiumapp.org/`.
+  Add it to Supabase → Authentication → URL configuration → Redirect URLs.
+- **Email:** opens the app, where the person signs in with a link sent to their inbox (or is already signed in), and
+  approves the extension with a code (device sign-in: `/api/device/start`, the app at `#device/CODE`, polling until
+  they allow it).
 
 The site address is set on the sign-in screen (default `https://delegation-skill.vercel.app`). The site has to have
-accounts (Supabase); in demo mode there's nothing to sign in to.
+sign-in set up (Supabase); until then, the panel says so and only arbitrary velocity works.
 
 ## Files
 

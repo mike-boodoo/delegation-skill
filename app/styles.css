@@ -105,7 +105,6 @@ label.check input { width: auto; }
 .badge { background: var(--violet); color: white; border-radius: 999px; font-size: .7rem; padding: 0 .45rem; line-height: 1.4rem; }
 .me { display: flex; align-items: center; gap: .6rem; font-size: .9rem; }
 .pill { font-size: .7rem; padding: .15rem .55rem; border-radius: 999px; background: rgba(52, 211, 153, .15); color: var(--green); font-weight: 600; }
-.pill-demo { background: rgba(251, 191, 36, .15); color: var(--amber); }
 .avatar {
   width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; object-fit: cover;
   display: inline-grid; place-items: center; font-size: .75rem; font-weight: 700; color: white;
@@ -398,8 +397,8 @@ table.data td .avatar { width: 20px; height: 20px; font-size: .55rem; vertical-a
 /* Sign-in options and Your data */
 .auth-or { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .8rem; margin-top: .3rem; }
 .auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: #27272a; }
-.data-demo { padding: .8rem .9rem; display: flex; flex-direction: column; gap: .45rem; }
-.data-demo p { margin: 0; }
-.data-demo .row { justify-content: space-between; }
+.data-card { padding: .8rem .9rem; display: flex; flex-direction: column; gap: .45rem; }
+.data-card p { margin: 0; }
+.data-card .row { justify-content: space-between; }
 .data-actions label.btn { cursor: pointer; }
 #data-device input { flex: 1; min-width: 0; }

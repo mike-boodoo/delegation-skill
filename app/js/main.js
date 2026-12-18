@@ -49,7 +49,7 @@ boot().catch((err) => {
 // accounts on the deployed site needs only Vercel settings.
 async function loadConfig() {
   const local = window.DELEGATION_CONFIG || {};
-  if (local.supabaseUrl || local.forceDemo) return { providers: ['google', 'github'], email: true, ...local };
+  if (local.supabaseUrl) return { providers: SIGN_IN, ...local };
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4000);
@@ -66,6 +66,7 @@ async function loadConfig() {
 async function boot() {
   state.authConfig = await loadConfig();
   store = createStore(state.authConfig);
+  if (!store) return showSetup();
   const user = await store.init();
   // A link opened before signing in (e.g. #device/ABCD-EFGH) survives the sign-in round trip.
   const wanted = sessionStorage.getItem('dc_after_sign_in');
@@ -87,7 +88,6 @@ async function boot() {
   switchView(VIEWS.includes(fromHash) ? fromHash : 'assistant');
   if (fromHash === 'ideas' && taskId) state.ideas.delegateById(decodeURIComponent(taskId));
   if (fromHash === 'device') openDevice(decodeURIComponent(taskId || ''));
-  offerDemoImport();
 }
 
 function renderPopular() {
@@ -96,67 +96,41 @@ function renderPopular() {
   $$('[data-popular]').forEach((b) => (b.onclick = () => state.ideas.delegateById(b.dataset.popular)));
 }
 
+// Sign-in: Google, GitHub, or a link sent by email.
+const SIGN_IN = ['google', 'github'];
+
 function showAuth() {
   $('#auth').hidden = false;
-  if (store.mode === 'supabase') {
-    $('#auth-oauth').hidden = false;
-    const providers = state.authConfig.providers?.length ? state.authConfig.providers : ['google', 'github'];
-    $('#auth-providers').innerHTML = providers.map((p) => {
-      const info = PROVIDER_INFO[p] || { name: p };
-      return `<button class="btn btn-provider" data-provider="${esc(p)}">${info.icon || ''} Continue with ${esc(info.name)}</button>`;
-    }).join('');
-    $$('[data-provider]').forEach((b) =>
-      b.addEventListener('click', () => store.signIn(b.dataset.provider).catch((e) => authError(e.message))));
-    if (state.authConfig.email !== false) {
-      $('#auth-email').hidden = false;
-      $('#auth-email').onsubmit = async (e) => {
-        e.preventDefault();
-        const email = $('#auth-email-input').value.trim();
-        try {
-          await store.signInWithEmail(email);
-          $('#auth-email-sent').textContent = `Check ${email} for a sign-in link. Open it on this device.`;
-          $('#auth-email-sent').hidden = false;
-        } catch (err) {
-          authError(err.message);
-        }
-      };
+  $('#auth-oauth').hidden = false;
+  $('#auth-providers').innerHTML = SIGN_IN.map((p) => {
+    const info = PROVIDER_INFO[p];
+    return `<button class="btn btn-provider" data-provider="${p}">${info.icon} Continue with ${info.name}</button>`;
+  }).join('');
+  $$('[data-provider]').forEach((b) =>
+    b.addEventListener('click', () => store.signIn(b.dataset.provider).catch((e) => authError(e.message))));
+  $('#auth-email').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = $('#auth-email-input').value.trim();
+    try {
+      await store.signInWithEmail(email);
+      $('#auth-email-sent').textContent = `Check ${email} for a sign-in link. Open it on this device.`;
+      $('#auth-email-sent').hidden = false;
+    } catch (err) {
+      authError(err.message);
     }
-  } else {
-    $('#auth-demo').hidden = false;
-    $('#demo-name').focus();
-    $('#auth-demo').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await store.signIn({ name: $('#demo-name').value });
-        location.reload();
-      } catch (err) {
-        authError(err.message);
-      }
-    });
-  }
+  };
+}
+
+// The site has no accounts yet (no Supabase settings), so nobody can sign in: say what the owner needs to set.
+function showSetup() {
+  $('#auth').hidden = false;
+  $('#auth-setup').hidden = false;
 }
 
 const svg = (path, fill = 'currentColor') => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="${fill}" d="${path}"/></svg>`;
 const PROVIDER_INFO = {
   google: { name: 'Google', icon: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6.1s2.7-6.1 6-6.1c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.3 14.6 2.3 12 2.3 6.6 2.3 2.3 6.6 2.3 12s4.3 9.7 9.7 9.7c5.6 0 9.3-3.9 9.3-9.5 0-.6-.1-1.1-.2-1.6H12z"/></svg>' },
   github: { name: 'GitHub', icon: svg('M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z') },
-  azure: { name: 'Microsoft', icon: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#F25022" d="M2 2h9.5v9.5H2z"/><path fill="#7FBA00" d="M12.5 2H22v9.5h-9.5z"/><path fill="#00A4EF" d="M2 12.5h9.5V22H2z"/><path fill="#FFB900" d="M12.5 12.5H22V22h-9.5z"/></svg>' },
-  apple: { name: 'Apple', icon: svg('M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.3.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4zM13.9 5c.7-.9 1.2-2 1-3.2-1 .1-2.2.7-2.9 1.6-.6.7-1.2 1.9-1 3 1.1.1 2.2-.5 2.9-1.4z') },
-  gitlab: { name: 'GitLab' },
-  bitbucket: { name: 'Bitbucket' },
-  discord: { name: 'Discord' },
-  slack_oidc: { name: 'Slack' },
-  linkedin_oidc: { name: 'LinkedIn' },
-  twitter: { name: 'X' },
-  facebook: { name: 'Facebook' },
-  notion: { name: 'Notion' },
-  spotify: { name: 'Spotify' },
-  twitch: { name: 'Twitch' },
-  zoom: { name: 'Zoom' },
-  figma: { name: 'Figma' },
-  kakao: { name: 'Kakao' },
-  keycloak: { name: 'your organization' },
-  workos: { name: 'your company (SSO)' },
 };
 
 function authError(msg) {
@@ -170,8 +144,6 @@ function showApp() {
   $('#app').hidden = false;
   $('#me-name').textContent = state.user.display_name;
   $('#me-avatar').innerHTML = avatar(state.user);
-  $('#mode-pill').textContent = store.mode === 'demo' ? 'Demo mode' : 'Live';
-  $('#mode-pill').classList.toggle('pill-demo', store.mode === 'demo');
   $('#sign-out').onclick = () => store.signOut();
   $('#my-data').onclick = () => openMyData();
   $$('.tab').forEach((t) => (t.onclick = () => switchView(t.dataset.view)));
@@ -500,9 +472,7 @@ function renderPeople() {
   const others = state.users.filter((u) => u.id !== state.user.id);
   $('#people').innerHTML = others.length
     ? others.map((u) => `<li>${avatar(u)}<div><div>${esc(u.display_name)}</div><div class="muted small">@${esc(u.handle)}</div></div></li>`).join('')
-    : `<li class="muted small">No one else yet. ${store.mode === 'demo'
-      ? 'Open this page in another tab and sign in with a different name.'
-      : 'Share this site so a teammate can sign in.'}</li>`;
+    : '<li class="muted small">No one else yet. Share this site so a teammate can sign in with Google, GitHub or email.</li>';
 }
 
 // ---------------------------------------------------------- task lists
@@ -1464,29 +1434,8 @@ function methodDetail(t) {
 
 // ------------------------------------------------------------- your data
 // Everything that should carry over (memory, tasks, verdict traces, velocity) is kept with the
-// account. This panel exports it as a delegation bundle (portable.md), imports one, brings demo
-// data into an account, and approves devices such as a screen recorder on this computer.
-const readLocal = (key, fallback = []) => {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
-
-function demoPeopleHere() {
-  if (store.mode !== 'supabase') return [];
-  const users = readLocal('ds_demo_users');
-  const tasks = readLocal('ds_demo_tasks');
-  return users.map((u) => ({ u, n: tasks.filter((t) => t.delegator_id === u.id || t.assignee_id === u.id).length })).filter((x) => x.n);
-}
-
-function offerDemoImport() {
-  const key = `dc_demo_offer_${state.user.id}`;
-  if (!demoPeopleHere().length || localStorage.getItem(key)) return;
-  localStorage.setItem(key, '1');
-  toast('Demo data found in this browser', 'Bring your demo tasks, memory and velocity into your account: open Your data.', () => openMyData());
-}
+// account. This panel exports it as a delegation bundle (portable.md), imports one, and approves
+// devices such as a screen recorder on this computer.
 
 async function currentBundle() {
   const [memory, agent] = await Promise.all([store.getMemory().catch(() => null), store.getMyAgent().catch(() => null)]);
@@ -1530,13 +1479,9 @@ function download(name, obj) {
 
 function openMyData() {
   const imported = state.tasks.filter((t) => t.imported).length;
-  const demo = demoPeopleHere();
-  const live = store.mode === 'supabase';
   openModal(`
     <h2>Your data</h2>
-    <p class="muted small">${live
-      ? 'Your tasks, memory and velocity are kept with your account, so they follow you to every device and to recorders on your computer.'
-      : 'Demo mode: your data is in this browser only. Export it to keep it, or bring it into an account once the site has sign-in.'}
+    <p class="muted small">Your tasks, memory and velocity are kept with your account, so they follow you to every device and to recorders on your computer.
       A <strong>delegation bundle</strong> carries them anywhere else (<a href="/portable.md" target="_blank" rel="noopener">format</a>).</p>
     <div class="data-actions stack">
       <div class="row"><button class="btn btn-primary" id="data-export">Download my data</button>
@@ -1544,17 +1489,13 @@ function openMyData() {
       <p id="data-msg" class="small" hidden></p>
       ${imported ? `<div class="row small"><span class="muted">${imported} imported task${imported === 1 ? '' : 's'} in your history.</span>
         <button class="btn btn-ghost btn-sm" id="data-clear-imported">Remove imported history</button></div>` : ''}
-      ${demo.length ? `<div class="card data-demo"><strong>Demo data in this browser</strong>
-        <p class="muted small">Bring a demo person’s finished tasks, memory and agent card into your account.</p>
-        ${demo.map(({ u, n }) => `<div class="row"><span>${esc(u.display_name)} <span class="muted small">· ${n} task${n === 1 ? '' : 's'}</span></span>
-          <button class="btn btn-sm" data-demo-import="${esc(u.id)}">Bring into my account</button></div>`).join('')}</div>` : ''}
-      <div class="card data-demo"><strong>Devices and recorders</strong>
+      <div class="card data-card"><strong>Devices and recorders</strong>
         <p class="muted small">A screen recorder or other app on your computer signs in as you with a short code, then reports what it
           sees on the tasks you’re doing (<code>POST /api/observe</code>). The same model and the same “done” rule judge it, and a
           task watched in the built-in browser can be finished from the recorder. See <a href="/portable.md" target="_blank" rel="noopener">portable.md</a>.</p>
-        ${live && state.authConfig.device ? `<form id="data-device" class="row"><input name="code" placeholder="Code from the device, e.g. ABCD-EFGH" maxlength="9" required />
+        ${state.authConfig.device ? `<form id="data-device" class="row"><input name="code" placeholder="Code from the device, e.g. ABCD-EFGH" maxlength="9" required />
           <button class="btn" type="submit">Continue</button></form>`
-          : `<p class="muted small">${live ? 'Device sign-in needs SUPABASE_SERVICE_ROLE_KEY on the server.' : 'Needs accounts (sign-in) on this site.'}</p>`}
+          : '<p class="muted small">Device sign-in needs SUPABASE_SERVICE_ROLE_KEY on the server.</p>'}
       </div>
     </div>`);
   const msg = (text, bad) => {
@@ -1585,23 +1526,6 @@ function openMyData() {
     await refresh();
     openMyData();
   };
-  $$('[data-demo-import]').forEach((b) => (b.onclick = async () => {
-    const u = readLocal('ds_demo_users').find((x) => x.id === b.dataset.demoImport);
-    try {
-      const bundle = buildBundle({
-        person: u,
-        users: readLocal('ds_demo_users'),
-        tasks: readLocal('ds_demo_tasks'),
-        memory: readLocal(`ds_profile_${u.id}`, null),
-        agent: readLocal('ds_demo_agents').find((a) => a.owner_id === u.id) || null,
-        site: location.origin,
-        mode: 'demo',
-      });
-      msg(await importBundle(bundle));
-    } catch (err) {
-      msg(err.message, true);
-    }
-  }));
   const dev = $('#data-device');
   if (dev) dev.onsubmit = (e) => {
     e.preventDefault();
@@ -1611,10 +1535,6 @@ function openMyData() {
 
 // Approving a device: the code shown on it, typed or opened as #device/<code>.
 async function openDevice(code) {
-  if (store.mode !== 'supabase') {
-    openModal('<h2>Sign in a device</h2><p class="muted">Device sign-in needs accounts on this site; it runs in demo mode right now.</p>');
-    return;
-  }
   if (!code) {
     openModal(`<h2>Sign in a device</h2><form id="dev-code" class="stack"><label>Code shown on the device<input name="code" maxlength="9" required placeholder="ABCD-EFGH" /></label>
       <button class="btn btn-primary" type="submit">Continue</button></form>`);

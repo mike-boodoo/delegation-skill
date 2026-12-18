@@ -96,7 +96,6 @@ export function setupAgents(ctx) {
         ${a ? `<div class="agent-urls small">
             <div><span class="muted">Card:</span> <a href="${esc(cardUrl(a.handle))}" target="_blank" rel="noopener">${esc(cardUrl(a.handle))}</a></div>
             <div><span class="muted">Endpoint (JSON-RPC):</span> <code>${esc(endpoint(a.handle))}</code></div>
-            ${store.mode === 'demo' ? '<div class="muted">Demo mode: the card lives in this browser, so only agents on this site (other tabs) can use it.</div>' : ''}
           </div>` : ''}
         <form id="agent-form" class="stack">
           <div class="grid-2 tight">

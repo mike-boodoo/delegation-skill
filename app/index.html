@@ -23,7 +23,7 @@
 
       <div id="auth-oauth" class="stack" hidden>
         <div id="auth-providers" class="stack"></div>
-        <form id="auth-email" class="stack" hidden>
+        <form id="auth-email" class="stack">
           <div class="auth-or"><span>or</span></div>
           <label for="auth-email-input">Email</label>
           <input id="auth-email-input" type="email" autocomplete="email" placeholder="you@example.com" required />
@@ -34,17 +34,11 @@
           to recorders on your computer, and to other sites (export them under <strong>Your data</strong>).</p>
       </div>
 
-      <form id="auth-demo" class="stack" hidden>
-        <div class="notice">
-          <strong>Demo mode.</strong> No backend is configured yet, so accounts live in this browser.
-          Open this page in <strong>two tabs</strong> and sign in as two different people to try both sides.
-          Google, GitHub and email sign-in turn on once the site has accounts (see <code>app/README.md</code>);
-          you can bring this demo data into your account then.
-        </div>
-        <label for="demo-name">Your name</label>
-        <input id="demo-name" placeholder="e.g. Mike" autocomplete="off" required />
-        <button class="btn btn-primary" type="submit">Sign in</button>
-      </form>
+      <div id="auth-setup" class="notice" hidden>
+        <strong>Sign-in isn’t set up on this site yet.</strong> The site’s owner connects it to Supabase and turns on
+        Google, GitHub and email sign-in: set <code>SUPABASE_URL</code>, <code>SUPABASE_ANON_KEY</code> and
+        <code>SUPABASE_SERVICE_ROLE_KEY</code> in Vercel and redeploy (steps in <code>app/README.md</code>, “Run it”).
+      </div>
       <p id="auth-error" class="error" hidden></p>
     </div>
   </section>
@@ -63,7 +57,6 @@
         <button class="tab" data-view="browser">Browser</button>
       </nav>
       <div class="me">
-        <span id="mode-pill" class="pill"></span>
         <span id="me-avatar"></span>
         <span id="me-name"></span>
         <a href="./extension/" class="btn btn-ghost btn-sm" target="_blank" rel="noopener" title="Work in your own Chrome tabs">Chrome extension</a>

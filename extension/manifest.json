@@ -3,6 +3,7 @@
   "name": "Delegation Skill",
   "short_name": "Delegation",
   "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlAuZr0q+8iG2nRee7OQfu9O1/48JsH0i+tRSaAmoaIRTkNUQjS3yPvNGkNk/4XTV8SJtobIAcG2Pd6G8BMYatAc9POdEoEex1dXyq0TN5cwKu8awIKk53VdW8DIWsKhZZf9CL0zE5ITeF6P3Gzxfc57IRtWJFgx4GKfk8VnMqpYnPNj9/F+CPfMHPYCssmZ2L2Heu31BZmQ09KSMwxOe0GFqj/fwni7dR3B/3+VxeIRCBxBUP5VQhz20rQ/JVtBV4TnKxqb3Zu9QCv+7W0FlrKhUQUPQqJfa+b551hp0Xh1OTGU3ATIun/3/cuAOc2mMov96BiiDL1Nx2yxOzlgnHwIDAQAB",
   "description": "Delegate tasks, work on them in any tab while a model checks the result, or let an AI agent do them. Tasks, memory and velocity stay with your account.",
   "minimum_chrome_version": "116",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
