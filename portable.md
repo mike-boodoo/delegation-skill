@@ -1,0 +1,99 @@
+# Portable delegation
+
+Delegation follows the person, not the browser. Everything that matters is kept with their account
+and can move to other devices, to recorders on their computer (including OS-level screen
+recorders), and to other sites:
+
+| What | Where it lives | How it carries over |
+|---|---|---|
+| Tasks (both sides), checklists, reviews | `tasks` | the account; any signed-in client |
+| What the model saw: the verdict trace | `tasks.trace` | the account; the "done" rule reads it, so any recorder continues it |
+| Active time and how it was done (by hand, by AI) | `tasks.active_seconds`, `work_method` | the account |
+| Velocity | computed from the tasks (`app/js/metrics.js`) | the account; bundles carry a summary and the history |
+| Memory (interests from a chatbot export) | `memories` | the account (was: one browser) |
+| Agent card | `agents` | the account |
+| History from elsewhere | `imported_tasks` | imported from a bundle |
+
+## Signing in
+
+People sign in with Google, GitHub (and Microsoft, Apple, GitLab, Discord, Slack, LinkedIn, X… if
+turned on) or an emailed link. Other apps on their computer sign in with a code:
+
+```
+POST /api/device/start   { "name": "Screen recorder on Alex's Mac" }
+  -> { device_code, user_code: "ABCD-EFGH", verification_uri_complete: ".../app/#device/ABCD-EFGH", interval: 5, expires_in: 600 }
+```
+
+The person opens the link where they're signed in, checks the code, and allows it. Meanwhile the device polls:
+
+```
+POST /api/device/poll    { "device_code": "…" }
+  -> { "status": "pending" }
+  -> { "status": "approved", "session": { access_token, refresh_token, expires_in, user }, supabase_url, supabase_anon_key }
+```
+
+The session is the device's own (signing it out doesn't sign out the browser). It refreshes at
+`<supabase_url>/auth/v1/token?grant_type=refresh_token` with the anon key. A code works once and
+expires after 10 minutes. Signing out of the account everywhere ends device sessions too.
+
+## Reporting work from a recorder
+
+With `Authorization: Bearer <access token>`:
+
+```
+GET  /api/tasks      -> { me, assigned: [...], sent: [...] }
+POST /api/observe    { task_id, image?, text?, source?: "os", active_seconds?, work_method? }
+  -> { verdict, streak, low_streak, finished, task }
+```
+
+- `image`: a screenshot as a data URL (JPEG, PNG or WebP, under ~3.5 MB). `text`: what's known about
+  the screen (window title, app, recent input). Send at least one.
+- `active_seconds`: seconds worked since the last report (at most 120 counted per report).
+- `work_method`: `manual`, `ai` or `ai_assisted`, recorded when the task completes.
+- The task must be accepted and assigned to the caller. The same model as the in-app watcher judges
+  the observation, and the same rule (`app/js/completion.js`) decides when it's done: two
+  confident verdicts in a row (≥ 0.7, every checklist item met), one very confident one (≥ 0.92),
+  or three unsure ones (0.5–0.7, flagged for careful review). Verdicts come from the saved trace,
+  so one seen in the built-in browser counts toward a confirmation from the recorder.
+- When it's done, the task goes to the person who delegated it for review, with the screenshot as evidence.
+
+A reference recorder is in [`clients/os-recorder/recorder.py`](clients/os-recorder/recorder.py)
+(Python standard library; macOS, Windows, Linux).
+
+## Delegation bundles
+
+A bundle is one JSON file: **Your data → Download my data** in the app, or `GET /api/bundle`.
+
+```json
+{
+  "format": "delegation-bundle",
+  "version": 1,
+  "exported_at": "2026-12-18T10:00:00.000Z",
+  "site": "https://delegation-skill.vercel.app",
+  "mode": "account",
+  "person": { "id": "…", "display_name": "Alex Rivera", "handle": "alex", "email": "alex@example.com" },
+  "people": [{ "id": "…", "display_name": "Bo Chen", "handle": "bo" }],
+  "memory": { "source": "chatgpt", "topics": [{ "id": "design", "label": "Design", "weight": 1, "matched": ["figma"] }], "titles": [], "aiTasks": [] },
+  "agent": { "handle": "alex", "name": "Alex's agent", "description": "…", "skills": [], "accepting": true, "listed": true },
+  "tasks": [{
+    "id": "…", "role": "assignee", "delegator_id": "…", "assignee_id": "…",
+    "title": "Make a to-do app", "done_when": "…", "checklist": ["…"], "project": null, "estimate_min": 60,
+    "status": "completed", "review": "approved", "reviews": [{ "at": "…", "verdict": "approved" }],
+    "trace": [{ "t": "…", "activity": "…", "progress": 100, "completed": true, "confidence": 0.9, "met": [1], "src": "os" }],
+    "active_seconds": 3000, "confidence": 0.9, "low_confidence": false, "work_method": "manual",
+    "created_at": "…", "accepted_at": "…", "completed_at": "…", "reviewed_at": "…"
+  }],
+  "velocity": { "as_assignee": { "velocity": 3.5, "weekly": [], "…": "…" }, "as_delegator": { "…": "…" } }
+}
+```
+
+Not included: evidence images (large) and training frames.
+
+**Importing** (Your data → Import a bundle) adds the bundle's finished tasks to the person's history
+(`imported_tasks`), where they count toward velocity and show as "Imported", read-only. Open tasks are
+skipped: they can't continue without the other person on this site. The other person is matched to an
+account here by handle when there is one. Memory and the agent card are imported when the account has
+none yet. Importing the same bundle again adds nothing.
+
+**Demo mode to an account:** demo data stays in the browser. After the site has sign-in, signing in
+on the same browser offers to bring each demo person's data into the account.

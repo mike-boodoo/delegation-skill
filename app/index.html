@@ -22,21 +22,24 @@
         While Alex works in the built-in browser, a model reads it in the background (no screen recording), and you’re notified the moment it sees the task done.</p>
 
       <div id="auth-oauth" class="stack" hidden>
-        <button class="btn btn-provider" data-provider="google">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6.1s2.7-6.1 6-6.1c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.3 14.6 2.3 12 2.3 6.6 2.3 2.3 6.6 2.3 12s4.3 9.7 9.7 9.7c5.6 0 9.3-3.9 9.3-9.5 0-.6-.1-1.1-.2-1.6H12z"/></svg>
-          Continue with Google
-        </button>
-        <button class="btn btn-provider" data-provider="github">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>
-          Continue with GitHub
-        </button>
+        <div id="auth-providers" class="stack"></div>
+        <form id="auth-email" class="stack" hidden>
+          <div class="auth-or"><span>or</span></div>
+          <label for="auth-email-input">Email</label>
+          <input id="auth-email-input" type="email" autocomplete="email" placeholder="you@example.com" required />
+          <button class="btn" type="submit">Email me a sign-in link</button>
+          <p id="auth-email-sent" class="muted small" hidden></p>
+        </form>
+        <p class="muted small">Your account keeps your tasks, memory and velocity, so they carry over to every device,
+          to recorders on your computer, and to other sites (export them under <strong>Your data</strong>).</p>
       </div>
 
       <form id="auth-demo" class="stack" hidden>
         <div class="notice">
           <strong>Demo mode.</strong> No backend is configured yet, so accounts live in this browser.
           Open this page in <strong>two tabs</strong> and sign in as two different people to try both sides.
-          Google and GitHub sign-in turn on once Supabase is set up (see <code>app/README.md</code>).
+          Google, GitHub and email sign-in turn on once the site has accounts (see <code>app/README.md</code>);
+          you can bring this demo data into your account then.
         </div>
         <label for="demo-name">Your name</label>
         <input id="demo-name" placeholder="e.g. Mike" autocomplete="off" required />
@@ -63,6 +66,7 @@
         <span id="mode-pill" class="pill"></span>
         <span id="me-avatar"></span>
         <span id="me-name"></span>
+        <button id="my-data" class="btn btn-ghost btn-sm" title="Export, import, devices">Your data</button>
         <button id="sign-out" class="btn btn-ghost btn-sm">Sign out</button>
       </div>
     </header>

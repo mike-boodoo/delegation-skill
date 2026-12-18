@@ -8,7 +8,7 @@
 import { specFieldsHtml, readSpecFields, checklistFromDone } from './spec.js';
 import { CATEGORIES, LEVELS, TOPICS, POPULAR, CATALOG } from './catalog.js';
 import { PROVIDERS, INTEGRATION_TASKS, fillTemplate, defaultParams, integrationTaskById } from './integrations.js';
-import { parseMemory, buildProfile, loadProfile, saveProfile, clearProfile, recommend } from './memory.js';
+import { parseMemory, buildProfile, loadProfile, saveProfile, clearProfile, recommend, normalizeProfile } from './memory.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -21,8 +21,26 @@ const MEMORY_PROMPT = 'Tell me everything you know about me: my job, projects, s
 export function setupIdeas(ctx) {
   const { esc } = ctx;
   const ui = { kind: 'popular', cat: 'all', level: 'all', q: '', provider: 'all' };
-  let profile = loadProfile(ctx.user().id);
+  let profile = loadProfile(ctx.user().id); // this browser's copy, shown at once
   let aiConfigured = false;
+
+  // Memory is kept with the account (store.getMemory), so it follows the person to other devices
+  // and recorders. A copy made in this browser before there was an account is uploaded once.
+  const remember = (p) => {
+    saveProfile(ctx.user().id, p);
+    ctx.memory?.save(p).catch((e) => ctx.toast('Couldn’t save your memory to your account', e.message));
+  };
+  const pull = () => ctx.memory?.get().then((remote) => {
+    remote = normalizeProfile(remote);
+    if (remote) {
+      profile = remote;
+      saveProfile(ctx.user().id, remote);
+      render();
+    } else if (profile) {
+      ctx.memory.save(profile).catch(() => {});
+    }
+  }).catch(() => {});
+  pull();
 
   fetch('/api/recommend')
     .then((r) => (r.ok ? r.json() : {}))
@@ -107,7 +125,7 @@ export function setupIdeas(ctx) {
       </div>
       <div class="chips">
         ${profile.topics.length
-          ? profile.topics.map((t) => `<span class="chip" title="Mentions: ${esc(t.matched.join(', '))}">${esc(t.label)}
+          ? profile.topics.map((t) => `<span class="chip" title="Mentions: ${esc((t.matched || []).join(', '))}">${esc(t.label)}
               <button aria-label="Remove ${esc(t.label)}" data-rm="${esc(t.id)}">×</button></span>`).join('')
           : '<span class="muted small">No clear interests found. Try pasting a memory summary instead.</span>'}
       </div>
@@ -119,7 +137,7 @@ export function setupIdeas(ctx) {
       <p id="mem-error" class="error" hidden></p>`;
     $$('[data-rm]', el).forEach((b) => (b.onclick = () => {
       profile.topics = profile.topics.filter((t) => t.id !== b.dataset.rm);
-      saveProfile(ctx.user().id, profile);
+      remember(profile);
       render();
     }));
     $('#mem-reimport').onclick = () => {
@@ -128,6 +146,7 @@ export function setupIdeas(ctx) {
     };
     $('#mem-forget').onclick = () => {
       clearProfile(ctx.user().id);
+      ctx.memory?.clear().catch(() => {});
       profile = null;
       render();
       ctx.toast('Memory forgotten', 'Your interests were removed from this browser.');
@@ -140,7 +159,7 @@ export function setupIdeas(ctx) {
     try {
       const parsed = parseMemory(raw, filename);
       profile = buildProfile(parsed);
-      saveProfile(ctx.user().id, profile);
+      remember(profile);
       ui.kind = 'niche';
       $$('[data-kind]').forEach((x) => x.classList.toggle('active', x.dataset.kind === 'niche'));
       render();
@@ -176,7 +195,7 @@ export function setupIdeas(ctx) {
         learn: (x.learn || []).slice(0, 3).map((s) => String(s).slice(0, 40)),
         tags: (x.tags || []).filter((tag) => topicIds.has(tag)),
       })).filter((x) => x.title && x.done);
-      saveProfile(ctx.user().id, profile);
+      remember(profile);
       render();
       ctx.toast('New ideas', `Claude suggested ${profile.aiTasks.length} tasks for you.`);
     } catch (e) {
@@ -445,6 +464,8 @@ export function setupIdeas(ctx) {
   render();
   // Open the delegate form for a catalog task, e.g. from a link on the landing page.
   return {
+    // After memory changes elsewhere (an imported bundle), show it.
+    reloadMemory: () => pull(),
     delegateById(id) {
       const it = integrationTaskById(id);
       if (it) return openIntegrationDelegate(it), true;

@@ -1,12 +1,72 @@
 {
   "rewrites": [
-    { "source": "/.well-known/agent-card.json", "destination": "/api/a2a" },
-    { "source": "/.well-known/agent.json", "destination": "/api/a2a" },
-    { "source": "/agents/:handle/.well-known/agent-card.json", "destination": "/api/a2a/:handle" },
-    { "source": "/agents/:handle/.well-known/agent.json", "destination": "/api/a2a/:handle" },
-    { "source": "/agents/:handle", "destination": "/api/a2a/:handle" }
+    {
+      "source": "/api/config",
+      "destination": "/api/portable?op=config"
+    },
+    {
+      "source": "/api/device/:op(start|poll|info|approve)",
+      "destination": "/api/portable?op=device-:op"
+    },
+    {
+      "source": "/api/tasks",
+      "destination": "/api/portable?op=tasks"
+    },
+    {
+      "source": "/api/observe",
+      "destination": "/api/portable?op=observe"
+    },
+    {
+      "source": "/api/bundle",
+      "destination": "/api/portable?op=bundle"
+    },
+    {
+      "source": "/.well-known/agent-card.json",
+      "destination": "/api/a2a"
+    },
+    {
+      "source": "/.well-known/agent.json",
+      "destination": "/api/a2a"
+    },
+    {
+      "source": "/agents/:handle/.well-known/agent-card.json",
+      "destination": "/api/a2a/:handle"
+    },
+    {
+      "source": "/agents/:handle/.well-known/agent.json",
+      "destination": "/api/a2a/:handle"
+    },
+    {
+      "source": "/agents/:handle",
+      "destination": "/api/a2a/:handle"
+    }
   ],
   "headers": [
-    { "source": "/agents.md", "headers": [{ "key": "Content-Type", "value": "text/markdown; charset=utf-8" }, { "key": "Access-Control-Allow-Origin", "value": "*" }] }
+    {
+      "source": "/agents.md",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/markdown; charset=utf-8"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ]
+    },
+    {
+      "source": "/portable.md",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/markdown; charset=utf-8"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ]
+    }
   ]
 }

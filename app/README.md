@@ -176,6 +176,23 @@ Limits:
   which is weaker proof than an API record. Strava runs are judged from the activity page.
 - **Live view:** Browserbase's live view needs a desktop browser for the best experience.
 
+## Portable delegation: devices, recorders, bundles
+
+Tasks, the model's verdict trace, active time, velocity and memory are kept with the account, so they carry
+over to every device and to recorders outside the app, such as an OS-level screen recorder. Details: [`/portable.md`](../portable.md).
+
+- **Sign-in:** Google, GitHub, more providers and email links (above). A link opened before signing in
+  (like a device code) is kept through the sign-in round trip.
+- **One "done" rule:** `app/js/completion.js` decides completion from the task's saved trace, for the built-in browser,
+  the cloud browser, screen sharing and `/api/observe` alike. A verdict seen on one device or recorder counts toward the
+  confirmation on another. Trace entries record their source (`browser`, `cloud`, `screen`, `os`).
+- **Device sign-in and observe:** `api/portable.js` (`/api/device/*`, `/api/tasks`, `/api/observe`, `/api/bundle`,
+  `/api/config`). The judge is shared with `/api/judge` (`api/_lib/judge-core.js`). Reference recorder:
+  `clients/os-recorder/recorder.py`.
+- **Memory** moves from the browser to the `memories` table; a copy made before signing in is uploaded once.
+- **Your data:** export a delegation bundle, import one (finished tasks become read-only history that counts toward
+  velocity), bring demo data into an account, and approve a device by its code.
+
 ## Agent to agent: agent cards (A2A)
 
 Agents can delegate to agents. The site speaks the [A2A protocol](https://a2a-protocol.org) (v0.3, JSON-RPC),
@@ -235,13 +252,17 @@ For local development, `BROWSE_ALLOW_PRIVATE=1` lets `api/browse.js` load localh
 **Demo mode (no setup):** serve the repo (`python3 -m http.server`) and open `/app/` in two tabs.
 Sign in as two names. Accounts live in that browser's localStorage, and the tabs sync with each other.
 
-**Real accounts (Google / GitHub):**
+**Real accounts (Google, GitHub, email and more):**
 
 1. Create a [Supabase](https://supabase.com) project and run `supabase/schema.sql` in its SQL editor.
 2. Authentication → Providers: enable **Google** and **GitHub** (each needs an OAuth app from Google Cloud / GitHub,
-   with the callback URL Supabase shows).
-3. Authentication → URL configuration: add your site URL (e.g. `https://your-site.vercel.app/app/`).
-4. Put the project URL and **anon** key in `app/config.js`.
+   with the callback URL Supabase shows). Email sign-in links are on by default. Microsoft (`azure`), Apple, GitLab,
+   Discord, Slack (`slack_oidc`), LinkedIn (`linkedin_oidc`), X (`twitter`) and others work the same way.
+3. Authentication → URL configuration: set the Site URL and add `https://your-site.vercel.app/app/` to the redirect URLs.
+4. In Vercel, set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (Project Settings → API), and `SUPABASE_SERVICE_ROLE_KEY`
+   (server only) for device sign-in and agent cards. The app reads them from `/api/config`, so `app/config.js` can
+   stay empty. `AUTH_PROVIDERS` lists the sign-in buttons (default `google,github`, e.g. `google,github,azure,apple`);
+   `AUTH_EMAIL=off` hides the email link. Redeploy after changing them.
 5. If you created the database before the Ideas or Board tabs existed, re-run `supabase/schema.sql`. It is safe to re-run:
    it adds the new columns (`done_when`, checklist, review, timing, `integration`…), the `task_frames` table, and the triggers that
    set timing from the database clock and only let each side make its own moves (the assignee can't approve their

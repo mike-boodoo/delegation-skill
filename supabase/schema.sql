@@ -324,6 +324,56 @@ drop policy if exists "owners manage their agent keys" on public.agent_keys;
 create policy "owners manage their agent keys" on public.agent_keys
   for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 
+-- ------------------------------------------------------------- portability
+-- What carries over between devices, recorders and sites (see portable.md).
+
+-- The person's memory: interests imported from a chatbot export (app/js/memory.js), kept with the
+-- account instead of one browser.
+create table if not exists public.memories (
+  user_id    uuid primary key references public.profiles (id) on delete cascade,
+  profile    jsonb not null check (length(profile::text) <= 200000),
+  updated_at timestamptz not null default now()
+);
+alter table public.memories enable row level security;
+drop policy if exists "owners manage their memory" on public.memories;
+create policy "owners manage their memory" on public.memories
+  for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Finished tasks brought in from a delegation bundle (another site, or demo mode), kept as history
+-- so velocity carries over. Read-only once imported; they never change live tasks.
+create table if not exists public.imported_tasks (
+  owner_id    uuid not null references public.profiles (id) on delete cascade,
+  id          text not null check (char_length(id) <= 100),
+  data        jsonb not null check (length(data::text) <= 300000),
+  imported_at timestamptz not null default now(),
+  primary key (owner_id, id)
+);
+alter table public.imported_tasks enable row level security;
+drop policy if exists "owners read their imported tasks" on public.imported_tasks;
+create policy "owners read their imported tasks" on public.imported_tasks
+  for select to authenticated using (owner_id = auth.uid());
+drop policy if exists "owners import tasks" on public.imported_tasks;
+create policy "owners import tasks" on public.imported_tasks
+  for insert to authenticated with check (owner_id = auth.uid());
+drop policy if exists "owners delete imported tasks" on public.imported_tasks;
+create policy "owners delete imported tasks" on public.imported_tasks
+  for delete to authenticated using (owner_id = auth.uid());
+
+-- Device sign-in (api/portable.js): a recorder or other app on the person's computer shows a code,
+-- the person approves it in the signed-in app, and the device gets its own session. Server only:
+-- no policies, so only the service role reads or writes it.
+create table if not exists public.device_logins (
+  id          uuid primary key default gen_random_uuid(),
+  secret_hash text not null unique check (secret_hash ~ '^[0-9a-f]{64}$'),
+  user_code   text not null unique check (user_code ~ '^[A-Z0-9]{4}-[A-Z0-9]{4}$'),
+  name        text not null check (char_length(name) between 1 and 80),
+  status      text not null default 'pending' check (status in ('pending', 'approved', 'denied', 'used')),
+  user_id     uuid references public.profiles (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null default now() + interval '10 minutes'
+);
+alter table public.device_logins enable row level security;
+
 -- ---------------------------------------------------------------- realtime
 -- Lets the app push "new task" / "task done" notifications instantly.
 do $$

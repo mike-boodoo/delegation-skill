@@ -28,3 +28,37 @@ export async function rest(path, { method = 'GET', body, prefer } = {}) {
 
 export const one = async (path) => (await rest(path))?.[0] || null;
 export const q = encodeURIComponent;
+
+// The same REST API as a signed-in user (their access token): row-level security and the task
+// guards in supabase/schema.sql apply exactly as in the app.
+export const hasAuth = () => Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY);
+
+export async function userRest(token, path, { method = 'GET', body, prefer } = {}) {
+  if (!hasAuth()) throw Object.assign(new Error('This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)'), { status: 503 });
+  const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: process.env.SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(prefer ? { Prefer: prefer } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!r.ok) throw Object.assign(new Error(data?.message || `Database error ${r.status}`), { status: r.status === 401 ? 401 : r.status >= 500 ? 502 : 400 });
+  return data;
+}
+
+// The signed-in user behind a request's bearer token: { id, email, token } or null.
+export async function userFromRequest(req) {
+  if (!hasAuth()) return null;
+  const auth = String(req.headers.authorization || '');
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!token || token.startsWith('dsk_')) return null;
+  const r = await fetch(`${process.env.SUPABASE_URL}/auth/v1/user`, { headers: { Authorization: `Bearer ${token}`, apikey: process.env.SUPABASE_ANON_KEY } });
+  if (!r.ok) return null;
+  const u = await r.json().catch(() => ({}));
+  return u.id ? { id: u.id, email: u.email || null, token } : null;
+}

@@ -111,9 +111,21 @@ export function buildProfile(parsed) {
   };
 }
 
+// A memory profile from anywhere (this browser, the account, an imported bundle), made safe to use.
+export function normalizeProfile(p) {
+  if (!p || typeof p !== 'object') return null;
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  return {
+    ...p,
+    topics: arr(p.topics).filter((t) => t && t.id && t.label).map((t) => ({ ...t, matched: arr(t.matched), weight: Number(t.weight) || 0.5 })),
+    titles: arr(p.titles).map(String),
+    aiTasks: arr(p.aiTasks).filter((x) => x && x.title),
+  };
+}
+
 export function loadProfile(userId) {
   try {
-    return JSON.parse(localStorage.getItem(PROFILE_KEY(userId)));
+    return normalizeProfile(JSON.parse(localStorage.getItem(PROFILE_KEY(userId))));
   } catch {
     return null;
   }

@@ -12,6 +12,10 @@
 //   onChange(cb)  mode  ('supabase' | 'demo')
 //   listAgents()  getMyAgent()  saveMyAgent(fields)        agent cards (A2A), see api/_lib/a2a.js
 //   listKeys()  createKey(label) -> { key }  deleteKey(id)  agent keys (Supabase only)
+//   getMemory()  saveMemory(profile)  clearMemory()          memory (interests), kept with the account
+//   listImported()  importTasks(rows)  clearImported()      finished tasks brought in from a bundle
+
+import { loadProfile, saveProfile, clearProfile } from './memory.js';
 
 const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now());
@@ -64,9 +68,53 @@ class SupabaseStore {
     if (error) throw error;
   }
 
+  async signInWithEmail(email) {
+    const { error } = await this.sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) throw error;
+  }
+
   async accessToken() {
     const { data } = await this.sb.auth.getSession();
     return data.session?.access_token || null;
+  }
+
+  // ------------------------------------------------ portability
+  async getMemory() {
+    const { data, error } = await this.sb.from('memories').select('profile').eq('user_id', this.user.id).maybeSingle();
+    if (error) throw error;
+    return data?.profile || null;
+  }
+
+  async saveMemory(profile) {
+    const { error } = await this.sb.from('memories').upsert({ user_id: this.user.id, profile, updated_at: new Date().toISOString() });
+    if (error) throw error;
+  }
+
+  async clearMemory() {
+    const { error } = await this.sb.from('memories').delete().eq('user_id', this.user.id);
+    if (error) throw error;
+  }
+
+  async listImported() {
+    const { data, error } = await this.sb.from('imported_tasks').select('data').eq('owner_id', this.user.id);
+    if (error) throw error;
+    return data.map((r) => r.data);
+  }
+
+  // Rows already imported (same id) are kept as they are.
+  async importTasks(rows) {
+    for (let i = 0; i < rows.length; i += 200) {
+      const chunk = rows.slice(i, i + 200).map((data) => ({ owner_id: this.user.id, id: data.id, data }));
+      const { error } = await this.sb.from('imported_tasks').upsert(chunk, { onConflict: 'owner_id,id', ignoreDuplicates: true });
+      if (error) throw error;
+    }
+    this.emit();
+  }
+
+  async clearImported() {
+    const { error } = await this.sb.from('imported_tasks').delete().eq('owner_id', this.user.id);
+    if (error) throw error;
+    this.emit();
   }
 
   async signOut() {
@@ -242,6 +290,34 @@ class DemoStore {
 
   async accessToken() {
     return null;
+  }
+
+  // Demo memory stays in this browser (app/js/memory.js keeps it under the person's id).
+  async getMemory() {
+    return loadProfile(this.user.id);
+  }
+
+  async saveMemory(profile) {
+    saveProfile(this.user.id, profile);
+  }
+
+  async clearMemory() {
+    clearProfile(this.user.id);
+  }
+
+  async listImported() {
+    return this.read(`ds_demo_imported_${this.user.id}`);
+  }
+
+  async importTasks(rows) {
+    const key = `ds_demo_imported_${this.user.id}`;
+    const have = this.read(key);
+    const ids = new Set(have.map((r) => r.id));
+    this.write(key, [...have, ...rows.filter((r) => !ids.has(r.id))]);
+  }
+
+  async clearImported() {
+    this.write(`ds_demo_imported_${this.user.id}`, []);
   }
 
   async signOut() {

@@ -394,3 +394,12 @@ table.data td .avatar { width: 20px; height: 20px; font-size: .55rem; vertical-a
 .new-key { padding: .6rem .8rem; border-radius: 10px; background: rgba(52, 211, 153, .1); word-break: break-all; }
 .agent-panel pre { white-space: pre-wrap; word-break: break-all; font-size: .78rem; background: #18181b; padding: .6rem; border-radius: 8px; }
 .remote-evidence { max-width: 100%; max-height: 240px; border-radius: 8px; border: 1px solid #27272a; }
+
+/* Sign-in options and Your data */
+.auth-or { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .8rem; margin-top: .3rem; }
+.auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: #27272a; }
+.data-demo { padding: .8rem .9rem; display: flex; flex-direction: column; gap: .45rem; }
+.data-demo p { margin: 0; }
+.data-demo .row { justify-content: space-between; }
+.data-actions label.btn { cursor: pointer; }
+#data-device input { flex: 1; min-width: 0; }

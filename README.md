@@ -27,6 +27,10 @@ skill/
     └── a2a_delegate.py           # Delegate to another agent over A2A and wait for the result
 ```
 
+Also in this repo: a voice delegation app (`app/`, see `app/README.md`) where people sign in with Google, GitHub or
+email, delegate to each other or to agents (`agents.md`), and keep their tasks, memory and velocity portable across
+devices and screen recorders (`portable.md`, reference recorder in `clients/os-recorder/`).
+
 ## Quick Start (Grok / compatible agents)
 
 1. Copy the `skill/` directory into your skills folder (for Grok this is typically `~/.grok/skills/` or the equivalent user skills path).

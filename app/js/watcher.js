@@ -8,41 +8,24 @@
 // The task is marked complete only after the judge says "done" on consecutive
 // frames with enough confidence, so one optimistic glance is not enough.
 //
-// Completion rules (every checklist item must be met in each counted verdict):
-//   - confidence >= 0.7 on two verdicts in a row, or >= 0.92 once     -> complete
-//   - 0.5 <= confidence < 0.7 on three verdicts in a row             -> complete, flagged
-//     low_confidence so the delegator's review is the deciding label (the "route to a human" path)
+// Completion rules: see app/js/completion.js (shared with recorders outside the app).
 //
 // Also measured: active time (seconds the browser was recorded or the screen shared) and a
 // trace of verdicts with timestamps, which feed velocity and the judge's training data.
 
+import { applyVerdict as applyRule, streaks } from './completion.js';
+
 const SAMPLE_W = 32;
 const SAMPLE_H = 18;
 
-// Applies the completion rules above to one verdict; shared by both watchers.
-// Returns { finished, lowConfidence, unsure } and updates the watcher's streaks and trace.
+// Applies the shared completion rule (app/js/completion.js) to one verdict. The streaks are read
+// back from the saved trace, so a verdict seen on another device or recorder counts too.
 function applyVerdict(w, verdict, t) {
   w.history.push(verdict.activity);
-  const results = Array.isArray(verdict.checklist) ? verdict.checklist : [];
-  // A judge that returns no per-item results is judged on its overall verdict alone.
-  const allMet = !w.checklist.length || !results.length ||
-    (results.length === w.checklist.length && results.every((c) => c.met));
-  const done = verdict.completed && allMet;
-  const confident = done && verdict.confidence >= 0.7;
-  const unsure = done && !confident && verdict.confidence >= 0.5;
-  w.streak = confident ? w.streak + 1 : 0;
-  w.lowStreak = unsure ? w.lowStreak + 1 : 0;
-  w.trace.push({
-    t: new Date(t).toISOString(),
-    activity: verdict.activity.slice(0, 160),
-    progress: verdict.progress,
-    completed: done,
-    confidence: Math.round(verdict.confidence * 100) / 100,
-    met: results.map((c) => (c.met ? 1 : 0)),
-  });
-  if (w.trace.length > 200) w.trace.splice(0, w.trace.length - 200);
-  const finished = w.streak >= 2 || (confident && verdict.confidence >= 0.92) || w.lowStreak >= 3;
-  return { finished, lowConfidence: !confident, unsure: w.lowStreak > 0 };
+  const r = applyRule(w.trace, verdict, { checklistLength: w.checklist.length, t, source: w.source });
+  w.streak = r.streak;
+  w.lowStreak = r.lowStreak;
+  return r;
 }
 
 // Reads the built-in browser in the background, with no screen-recording prompt.
@@ -55,14 +38,15 @@ function applyVerdict(w, verdict, t) {
 // `snapshot({ image, force })` resolves to the recorder's report for the current page, or
 // null when no recorded page is open. `onActivity` lets the page nudge an early check.
 export class BrowserWatcher {
-  constructor({ judge, task, doneWhen, checklist = [], snapshot, intervalMs = 8000, activeSeconds = 0, trace = [],
+  constructor({ judge, task, doneWhen, checklist = [], snapshot, intervalMs = 8000, activeSeconds = 0, trace = [], source = 'browser',
     onFrame, onVerdict, onComplete, onError, onStop }) {
-    Object.assign(this, { judge, task, doneWhen, checklist, snapshot, intervalMs, onFrame, onVerdict, onComplete, onError, onStop });
+    Object.assign(this, { judge, task, doneWhen, checklist, snapshot, intervalMs, source, onFrame, onVerdict, onComplete, onError, onStop });
     this.history = [];
-    this.streak = 0;
-    this.lowStreak = 0;
     this.activeSeconds = activeSeconds; // carried over from earlier sessions
     this.trace = Array.isArray(trace) ? trace.slice(-200) : [];
+    // A "done" verdict saved earlier (on any device or recorder) still needs only its confirmation.
+    ({ streak: this.streak, lowStreak: this.lowStreak } = streaks(this.trace));
+    this.history = this.trace.slice(-5).map((e) => e.activity);
     this.busy = false;
     this.running = false;
     this.lastJudgedAt = 0;
@@ -148,14 +132,15 @@ export class BrowserWatcher {
 }
 
 export class ScreenWatcher {
-  constructor({ judge, task, doneWhen, checklist = [], intervalMs = 8000, activeSeconds = 0, trace = [],
+  constructor({ judge, task, doneWhen, checklist = [], intervalMs = 8000, activeSeconds = 0, trace = [], source = 'screen',
     onFrame, onVerdict, onComplete, onError, onStop, onSample }) {
-    Object.assign(this, { judge, task, doneWhen, checklist, intervalMs, onFrame, onVerdict, onComplete, onError, onStop, onSample });
+    Object.assign(this, { judge, task, doneWhen, checklist, intervalMs, source, onFrame, onVerdict, onComplete, onError, onStop, onSample });
     this.history = [];
-    this.streak = 0;
-    this.lowStreak = 0;
     this.activeSeconds = activeSeconds; // carried over from earlier sharing sessions
     this.trace = Array.isArray(trace) ? trace.slice(-200) : [];
+    // A "done" verdict saved earlier (on any device or recorder) still needs only its confirmation.
+    ({ streak: this.streak, lowStreak: this.lowStreak } = streaks(this.trace));
+    this.history = this.trace.slice(-5).map((e) => e.activity);
     this.lastTickAt = 0;
     this.busy = false;
     this.lastSig = null;
