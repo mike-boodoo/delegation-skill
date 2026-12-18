@@ -193,6 +193,13 @@ over to every device and to recorders outside the app, such as an OS-level scree
 - **Your data:** export a delegation bundle, import one (finished tasks become read-only history that counts toward
   velocity), bring demo data into an account, and approve a device by its code.
 
+## Chrome extension
+
+For desktop users who'd rather work in their own Chrome: [`extension/`](../extension/README.md), offered at `/app/extension/`.
+It has the app's features in a side panel (tasks and reviews, delegating by text or voice to people and agents,
+watching the tab you work in, the AI agent, velocity, memory, your data) and signs in with a code approved in the app.
+It reports work through `/api/observe` with source `extension`, so it shares the completion rule and trace with the app.
+
 ## Agent to agent: agent cards (A2A)
 
 Agents can delegate to agents. The site speaks the [A2A protocol](https://a2a-protocol.org) (v0.3, JSON-RPC),
@@ -258,7 +265,8 @@ Sign in as two names. Accounts live in that browser's localStorage, and the tabs
 2. Authentication → Providers: enable **Google** and **GitHub** (each needs an OAuth app from Google Cloud / GitHub,
    with the callback URL Supabase shows). Email sign-in links are on by default. Microsoft (`azure`), Apple, GitLab,
    Discord, Slack (`slack_oidc`), LinkedIn (`linkedin_oidc`), X (`twitter`) and others work the same way.
-3. Authentication → URL configuration: set the Site URL and add `https://your-site.vercel.app/app/` to the redirect URLs.
+3. Authentication → URL configuration: set the Site URL and add `https://your-site.vercel.app/app/` to the redirect URLs
+   (and `https://<extension-id>.chromiumapp.org/` if the Chrome extension should sign in with Google or GitHub directly).
 4. In Vercel, set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (Project Settings → API), and `SUPABASE_SERVICE_ROLE_KEY`
    (server only) for device sign-in and agent cards. The app reads them from `/api/config`, so `app/config.js` can
    stay empty. `AUTH_PROVIDERS` lists the sign-in buttons (default `google,github`, e.g. `google,github,azure,apple`);

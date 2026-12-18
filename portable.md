@@ -24,7 +24,7 @@ POST /api/device/start   { "name": "Screen recorder on Alex's Mac" }
   -> { device_code, user_code: "ABCD-EFGH", verification_uri_complete: ".../app/#device/ABCD-EFGH", interval: 5, expires_in: 600 }
 ```
 
-The person opens the link where they're signed in, checks the code, and allows it. Meanwhile the device polls:
+The Chrome extension (`extension/`) signs in this way too. The person opens the link where they're signed in, checks the code, and allows it. Meanwhile the device polls:
 
 ```
 POST /api/device/poll    { "device_code": "…" }

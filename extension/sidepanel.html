@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Delegation Skill</title>
+  <link rel="stylesheet" href="panel.css" />
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <!-- Sign-in -->
+  <section id="signin" hidden>
+    <div class="brand">Delegation Skill</div>
+    <h1>Delegate, work in any tab, get it checked</h1>
+    <p class="muted">Sign in with your Delegation Skill account. Your tasks, memory and velocity are the same as in the app.</p>
+    <div id="signin-body" class="stack"></div>
+    <p id="signin-error" class="error" hidden></p>
+    <details class="small">
+      <summary>Site</summary>
+      <form id="site-form" class="row">
+        <input name="site" type="url" required />
+        <button class="btn btn-sm" type="submit">Use</button>
+      </form>
+    </details>
+  </section>
+
+  <!-- App -->
+  <section id="main" hidden>
+    <header>
+      <span id="me"></span>
+      <span class="grow"></span>
+      <a id="open-app" class="btn btn-sm btn-ghost" target="_blank" rel="noopener" title="Open the app">App ↗</a>
+    </header>
+    <nav class="tabs">
+      <button data-tab="tasks" class="active">Tasks <span id="badge" class="badge" hidden></span></button>
+      <button data-tab="delegate">Delegate</button>
+      <button data-tab="work">Work</button>
+      <button data-tab="you">You</button>
+    </nav>
+
+    <div data-pane="tasks">
+      <h2>For you</h2>
+      <div id="inbox" class="list"></div>
+      <h2>You delegated</h2>
+      <div id="sent" class="list"></div>
+      <div id="remote-tasks"></div>
+    </div>
+
+    <div data-pane="delegate" hidden>
+      <form id="say" class="row">
+        <button type="button" id="mic" class="btn btn-sm" title="Speak">🎤</button>
+        <input id="say-text" placeholder="“I want Alex to make a to-do app”" />
+        <button class="btn btn-sm" type="submit">Go</button>
+      </form>
+      <p id="say-note" class="muted small" hidden></p>
+      <form id="delegate" class="stack">
+        <label>To<select name="to" required></select></label>
+        <label>Task<input name="title" required maxlength="300" placeholder="Make a to-do app" /></label>
+        <label>Done when<input name="done" maxlength="500" placeholder="Items can be added and checked off" /></label>
+        <label>Checklist <span class="muted small">(one per line; the model checks each)</span><textarea name="checklist" rows="3"></textarea></label>
+        <div class="row">
+          <label class="grow">Estimate (min)<input name="estimate" type="number" min="1" max="10000" /></label>
+          <label class="grow">Project<input name="project" maxlength="80" list="projects" /></label>
+          <datalist id="projects"></datalist>
+        </div>
+        <div class="row">
+          <button type="button" id="suggest" class="btn btn-sm btn-ghost">Suggest checklist</button>
+          <span class="grow"></span>
+          <button class="btn btn-primary" type="submit">Send</button>
+        </div>
+        <p id="delegate-msg" class="small" hidden></p>
+      </form>
+      <h3>Popular</h3>
+      <div id="popular" class="chips"></div>
+      <details id="remote">
+        <summary>An agent on another site</summary>
+        <form id="remote-find" class="row"><input name="url" required placeholder="https://… (site or agent card)" /><button class="btn btn-sm">Find</button></form>
+        <div id="remote-card"></div>
+      </details>
+    </div>
+
+    <div data-pane="work" hidden>
+      <div id="watch" class="card"></div>
+      <h2>Your accepted tasks</h2>
+      <div id="work-list" class="list"></div>
+      <div class="card">
+        <h3>AI agent</h3>
+        <p class="muted small">Works in the tab in front: it can click, type, choose and go to pages. It never types passwords or payment details.
+          Its actions are marked as AI, so the person who delegated sees what you did and what it did.</p>
+        <form id="agent-form" class="stack">
+          <textarea name="request" rows="2" placeholder="What should it do? (empty = the task you’re working on)"></textarea>
+          <div class="row"><button class="btn btn-primary" type="submit" id="agent-run">Do it</button><button type="button" class="btn btn-ghost" id="agent-stop" hidden>Stop</button></div>
+        </form>
+        <ol id="agent-log" class="log"></ol>
+      </div>
+    </div>
+
+    <div data-pane="you" hidden>
+      <div id="velocity" class="card"></div>
+      <div id="memory" class="card"></div>
+      <div class="card">
+        <h3>Your data</h3>
+        <p class="muted small">Everything stays with your account. Download it as a delegation bundle to take it anywhere.</p>
+        <div class="row"><button id="bundle" class="btn btn-sm">Download my data</button><a id="agents-link" class="btn btn-sm btn-ghost" target="_blank" rel="noopener">Your agent card ↗</a></div>
+      </div>
+      <div class="card small">
+        <div><span class="muted">Site:</span> <span id="site-now"></span></div>
+        <div><span class="muted">Sign-in redirect for Google/GitHub in the extension:</span> <code id="redirect"></code></div>
+        <div class="row"><button id="sign-out" class="btn btn-sm btn-ghost">Sign out</button></div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" hidden></div>
+</body>
+</html>

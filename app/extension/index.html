@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chrome extension — Delegation Skill</title>
+  <meta name="description" content="Delegate tasks and work on them in your own Chrome tabs. A model checks the result; an AI agent can do the work." />
+  <link rel="stylesheet" href="../styles.css" />
+  <style>
+    .page { max-width: 720px; margin: 0 auto; padding: 40px 20px 80px; }
+    .page h1 { margin: 8px 0 10px; }
+    .page ol { padding-left: 22px; line-height: 1.7; }
+    .page code { background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 6px; }
+    .page .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 20px 0; }
+    .page .card { padding: 14px 16px; }
+    .page .card h3 { margin: 0 0 4px; font-size: 15px; }
+    .page a.btn { text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a href="../" class="brand">Delegation Skill</a>
+    <h1>The Chrome extension</h1>
+    <p class="muted">For desktop users who’d rather work in their own Chrome than in the app’s built-in browser.
+      Everything the app does is in a side panel, next to whatever site you’re on, with the same account, tasks, memory and velocity.</p>
+    <p><a class="btn btn-primary" href="./delegation-skill-extension.zip" download>Download the extension (.zip)</a></p>
+
+    <div class="grid-2">
+      <div class="card"><h3>Delegate</h3><p class="muted small">Type or say “I want Alex to make a to-do app”, pick a popular task, or send it to someone’s agent: on this site or anywhere with an agent card.</p></div>
+      <div class="card"><h3>Work in any tab</h3><p class="muted small">Accept a task and work on any site. A model reads the tab (its text and a picture of it, no screen recording) and sends it for review once every checklist item is done.</p></div>
+      <div class="card"><h3>Or let the AI do it</h3><p class="muted small">The agent clicks, types and goes to pages in the tab in front. It never types passwords or payment details, and the person who delegated sees what was done by AI and what by hand.</p></div>
+      <div class="card"><h3>Review and notifications</h3><p class="muted small">Approve, request changes, rework or dispute from the panel. Chrome notifies you of new tasks and results even with the panel closed.</p></div>
+    </div>
+
+    <h2>Install</h2>
+    <ol>
+      <li>Download the zip above and unzip it into a folder you’ll keep.</li>
+      <li>In Chrome, open <code>chrome://extensions</code> and turn on <strong>Developer mode</strong> (top right).</li>
+      <li>Click <strong>Load unpacked</strong> and choose the unzipped folder.</li>
+      <li>Pin <strong>Delegation Skill</strong> from the puzzle-piece menu and click it to open the side panel.</li>
+      <li>Click <strong>Sign in with a code from the app</strong>. The app opens; approve the code there, and the extension is signed in as you.</li>
+    </ol>
+    <p class="muted small">Works in Chrome, Edge, Brave and other Chromium browsers (version 116 or later). The extension talks only to this site and its account service;
+      it reads a tab only while you’re working on a task there or the AI agent is working for you, and skips password, card and code fields.</p>
+    <p class="muted small">Running your own copy of the site? Set its address under “Site” on the sign-in screen. See <a href="https://github.com/mike-boodoo/delegation-skill/tree/main/extension">extension/README.md</a>.</p>
+  </div>
+</body>
+</html>
