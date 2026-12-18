@@ -16,10 +16,12 @@ function pageRead({ elements = false, drain = true } = {}) {
   };
   if (!window.__dcRec) {
     window.__dcRec = true;
-    window.__dcLog = [];
+    window.__dcLog = []; // [seq, line]; each reader (task watcher, recorder) keeps its own place
+    window.__dcSeq = 0;
+    window.__dcAt = {};
     const log = (line) => {
-      window.__dcLog.push(`${new Date().toLocaleTimeString()} ${window.__dcAgent ? '[AI] ' : ''}${line}`);
-      if (window.__dcLog.length > 80) window.__dcLog.shift();
+      window.__dcLog.push([++window.__dcSeq, `${new Date().toLocaleTimeString()} ${window.__dcAgent ? '[AI] ' : ''}${line}`]);
+      if (window.__dcLog.length > 200) window.__dcLog.shift();
     };
     addEventListener('click', (e) => log(`Clicked ${label(e.target.closest?.('a,button,[role],input,label,summary') || e.target)}`), true);
     addEventListener('change', (e) => {
@@ -37,7 +39,13 @@ function pageRead({ elements = false, drain = true } = {}) {
     addEventListener('submit', (e) => log(`Submitted form ${label(e.target)}`), true);
     log(`Opened ${location.href}`);
   }
-  const events = drain ? window.__dcLog.splice(0) : [];
+  let events = [];
+  if (drain) {
+    const key = drain === true ? 'watch' : String(drain);
+    const from = window.__dcAt[key] || 0;
+    events = window.__dcLog.filter(([n]) => n > from).map(([, line]) => line);
+    window.__dcAt[key] = window.__dcSeq;
+  }
   const fields = [...document.querySelectorAll('input:not([type=hidden]),textarea,select')].slice(0, 40)
     .filter((el) => el.value && !secret(el) && !/^(button|submit|reset|checkbox|radio)$/.test(el.type)).map((el) => `${label(el)} = "${String(el.value).slice(0, 120)}"`);
   let list;
@@ -130,6 +138,7 @@ export async function activeTab() {
 }
 
 // The page's text, recent activity and (optionally) its numbered elements; null if it can't be read.
+// drain: true (the task watcher) or a reader's name ('rec'): returns the activity that reader hasn't seen yet.
 export async function read(tabId, opts = {}) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !readable(tab.url)) return null;

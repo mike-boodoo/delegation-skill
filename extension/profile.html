@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Your velocity · Delegation Skill</title>
+  <link rel="stylesheet" href="panel.css" />
+  <link rel="stylesheet" href="profile.css" />
+  <script type="module" src="profile.js"></script>
+</head>
+<body class="profile">
+  <header class="top">
+    <div>
+      <div class="brand">Delegation Skill</div>
+      <h1 id="who">Your velocity</h1>
+      <div id="who-sub" class="muted small"></div>
+    </div>
+    <div id="rec-box" class="rec-box"></div>
+  </header>
+
+  <section class="hero card">
+    <div class="hero-main">
+      <div class="muted small">Arbitrary velocity</div>
+      <div id="velocity" class="hero-num">—</div>
+      <div id="velocity-sub" class="muted small"></div>
+    </div>
+    <div id="tiles" class="tiles"></div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <h3 class="grow">Credited hours by week</h3>
+      <button id="table-toggle" class="btn btn-sm btn-ghost" aria-pressed="false">Show as table</button>
+    </div>
+    <div id="chart" class="chart" role="img"></div>
+    <div id="chart-table" hidden></div>
+    <div id="tip" class="tip" hidden></div>
+  </section>
+
+  <div class="two">
+    <section class="card">
+      <h3>Where the time went</h3>
+      <div id="cats"></div>
+    </section>
+    <section class="card">
+      <h3>How it’s counted</h3>
+      <p class="small muted">Nobody delegated these tasks. While recording is on, what you do in Chrome is written down
+        (pages, clicks, typing, never passwords or card numbers, and now and then a small picture of the tab). Every
+        stretch of work, up to 30 minutes, goes to a model that names the tasks it shows and whether each was finished.</p>
+      <p class="small muted">A finished task earns what a typical skilled person would need to produce it, capped at twice
+        the active time you spent; reading and watching earn nothing. Velocity is the average of your last four full weeks.
+        Remove anything that’s wrong and it stops counting.</p>
+      <p class="small muted">The notes and pictures are dropped once the tasks are made. Tasks stay in this browser,
+        and with your account when you’re signed in.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="row">
+      <h3 class="grow">Tasks from your work</h3>
+      <label class="small check"><input type="checkbox" id="show-browsing" /> Show browsing</label>
+      <label class="small check"><input type="checkbox" id="show-removed" /> Show removed</label>
+    </div>
+    <div id="tasks"></div>
+  </section>
+
+  <section class="card small">
+    <h3>Recording settings</h3>
+    <p class="muted">Sites never recorded (and everything under them):</p>
+    <form id="exclude-form" class="row"><input name="host" placeholder="bank.example.com" /><button class="btn btn-sm">Add</button></form>
+    <div id="exclude" class="chips" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="export" class="btn btn-sm btn-ghost">Download tasks (JSON)</button>
+      <button id="clear" class="btn btn-sm btn-ghost">Delete all recorded tasks in this browser</button>
+    </div>
+  </section>
+  <div id="toast" hidden></div>
+</body>
+</html>

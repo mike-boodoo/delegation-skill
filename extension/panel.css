@@ -52,3 +52,6 @@ header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #toast { position: fixed; left: 10px; right: 10px; bottom: 10px; background: #27272a; border-radius: 10px; padding: 9px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 code { font-size: 11px; word-break: break-all; }
 details summary { cursor: pointer; color: var(--muted); margin: 8px 0; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #52525b; margin-right: 6px; vertical-align: middle; }
+.dot.on { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .2); }
+#signin .rec-card { margin-top: 18px; }

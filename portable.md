@@ -60,6 +60,21 @@ POST /api/observe    { task_id, image?, text?, source?: "os", active_seconds?, w
 A reference recorder is in [`clients/os-recorder/recorder.py`](clients/os-recorder/recorder.py)
 (Python standard library; macOS, Windows, Linux).
 
+## Arbitrary velocity
+
+Velocity from work nobody delegated. With recording turned on in the Chrome extension, each stretch of
+browser activity (up to 30 minutes; 5 idle minutes end it early) is written down as a timeline and sent here:
+
+```
+POST /api/derive   { "timeline": "[+0] Opened \"Q3 plan\" docs.google.com/…\n[+2] Typed in …", "images": [{ "min": 7, "data": "data:image/jpeg;base64,…" }], "minutes": 30 }
+  -> { "tasks": [{ "title", "category", "kind": "task"|"browsing", "completed", "outcome", "evidence",
+                   "estimate_min", "confidence", "from_min", "to_min", "sites" }], "model" }
+```
+
+Open on a site without accounts (demo); otherwise it needs a signed-in person. Any recorder can use it, not only
+the extension. Velocity from these tasks is computed by `app/js/arbitrary.js` (rules at the top of that file).
+Signed in, the tasks are kept in the `arbitrary_tasks` table, and bundles carry them as `arbitrary_tasks`.
+
 ## Delegation bundles
 
 A bundle is one JSON file: **Your data → Download my data** in the app, or `GET /api/bundle`.

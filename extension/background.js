@@ -4,13 +4,16 @@
 // (its text, recent clicks and typing, never private fields) and captures what it shows, and
 // sends both to the site (/api/observe). The site's model judges it with the same rule as the
 // app's built-in browser; when it sees the task done, the task goes to the delegator for review.
-// Nothing is read or captured unless a task is being watched.
+// Nothing is read or captured unless a task is being watched or the person turned recording on.
+//
+// Recording (arbitrary velocity, off unless the person turns it on): see lib/recorder.js.
 //
 // Also: checks tasks every minute for notifications ("new task from…", "done, review it",
 // "approved") and keeps the toolbar badge (tasks waiting for you).
 
 import { api, me, myTasks, session } from './lib/api.js';
 import { activeTab, read, screenshot } from './lib/tab.js';
+import * as rec from './lib/recorder.js';
 
 const WATCH_EVERY_MS = 20000;
 const RECHECK_IDLE_MS = 90000;
@@ -28,19 +31,24 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'poll') poll().catch(() => {});
-  if (a.name === 'watch') tick().catch(() => {});
+  if (a.name === 'watch') {
+    tick().catch(() => {});
+    rec.tick().then(setBadge).catch(() => {});
+  }
 });
 
 // A page finished loading while watching: install the activity log there and check soon.
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete' || !tab.active) return;
   const w = await getWatch();
-  if (!w) return;
+  if (!w && !(await rec.recording())) return;
   await read(tabId, { drain: false });
+  setTimeout(() => rec.tick().catch(() => {}), 2000); // note the page soon after it loads
+  if (!w) return;
   setTimeout(() => tick().catch(() => {}), 3000);
 });
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  if (await getWatch()) read(tabId, { drain: false }).catch(() => {});
+  if ((await getWatch()) || (await rec.recording())) read(tabId, { drain: false }).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
@@ -51,6 +59,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg.type === 'watch-get') return getWatch();
     if (msg.type === 'poll') return poll();
     if (msg.type === 'agent-events') return countAgent(msg.n || 0);
+    if (msg.type === 'rec-get') return rec.status();
+    if (msg.type === 'rec-set') return rec.configure(msg).then(async (st) => (await setBadge(), st));
+    if (msg.type === 'rec-tick') return rec.tick().then(rec.status);
+    if (msg.type === 'rec-flush') return rec.tick({ flush: true }).then(rec.status);
+    if (msg.type === 'arb-remove') return rec.setRemoved(msg.id, msg.removed !== false);
+    if (msg.type === 'arb-sync') return rec.sync();
+    if (msg.type === 'arb-clear') return rec.clearAll();
     return null;
   })().then(reply, (e) => reply({ error: e.message }));
   return true;
@@ -180,11 +195,22 @@ chrome.notifications.onClicked.addListener(async () => {
   if (w) chrome.sidePanel.open({ windowId: w.id }).catch(() => {});
 });
 
+// The badge: tasks waiting for the person, else REC while recording.
+async function setBadge(waiting) {
+  if (typeof waiting === 'number') await chrome.storage.local.set({ waiting });
+  else waiting = (await chrome.storage.local.get('waiting')).waiting || 0;
+  const recOn = await rec.recording();
+  chrome.action.setBadgeText({ text: waiting ? String(waiting) : recOn ? 'REC' : '' });
+  chrome.action.setBadgeBackgroundColor({ color: waiting ? '#7c3aed' : '#b91c1c' });
+  chrome.action.setTitle({ title: `Delegation Skill${recOn ? ' · recording for arbitrary velocity' : ''}` });
+}
+
 async function poll() {
   if (!(await session())) {
-    chrome.action.setBadgeText({ text: '' });
+    await setBadge(0);
     return;
   }
+  rec.sync().catch(() => {});
   const self = await me();
   if (!self) return;
   const tasks = await myTasks(self.id);
@@ -205,8 +231,7 @@ async function poll() {
   }
   await chrome.storage.local.set({ seen: next });
   const waiting = tasks.filter((t) => (t.assignee_id === self.id && t.status === 'pending') || (t.delegator_id === self.id && t.status === 'completed' && !t.review)).length;
-  chrome.action.setBadgeText({ text: waiting ? String(waiting) : '' });
-  chrome.action.setBadgeBackgroundColor({ color: '#7c3aed' });
+  await setBadge(waiting);
   broadcast({ type: 'tasks', tasks });
   return { count: tasks.length };
 }

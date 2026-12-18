@@ -10,6 +10,14 @@ app's built-in one. Same account, tasks, memory and velocity as the app (see [`p
 | **Work** | Watch the tab you work in: the background worker reads the tab in front (text, recent activity and a picture of it) and reports it to `/api/observe`. The task goes to review when the shared completion rule (`app/js/completion.js`) is met. The AI agent works in that tab too (`/api/agent`); its actions are marked `[AI]`, so the task records *done by AI*, *AI-assisted* or *done by hand*. |
 | **You** | Velocity (including tasks imported from a bundle), memory, download your delegation bundle, your agent card, sign out. |
 
+**Arbitrary velocity** (no account needed): turn recording on and work as usual. Every 30 seconds that Chrome is in
+use, the recorder notes the tab in front (pages, clicks and typing, never private fields; what changed in the page text;
+every few minutes a small picture of the tab). Each stretch of work, up to 30 minutes, goes to `/api/derive`, which
+names the tasks it shows; without a model on the site, one task per site is made from the notes. The notes are then
+dropped and only the tasks kept: in this browser, and with the account when signed in (`arbitrary_tasks`). The
+**My velocity** page (`profile.html`) shows arbitrary velocity, weekly credited hours, where the time went, and every
+task, with a way to remove wrong ones, exclude sites, pause or turn recording off. The badge shows REC while recording.
+
 Notifications (new task, accepted, declined, sent for review, approved, changes requested) and the badge come from the
 background worker, so they work with the panel closed.
 
@@ -34,11 +42,13 @@ accounts (Supabase); in demo mode there's nothing to sign in to.
 ```
 manifest.json      MV3: side panel, module service worker, <all_urls> to read the tab and screenshot it
 background.js      watching, reporting to /api/observe, notifications, badge
+lib/recorder.js    recording for arbitrary velocity, /api/derive, syncing tasks to the account
+profile.html       My velocity: profile.js + profile.css
 sidepanel.html     the panel; panel.js + panel.css
 permission.html    asks for the microphone in a tab (a side panel can't show the prompt)
 lib/api.js         site, session (refreshes itself), device and OAuth sign-in, /api and database calls
 lib/tab.js         reads and acts on a tab: activity log, numbered elements, click/type/select, screenshot
-shared/            copies of app/js agent, intent, spec, catalog and metrics. Don't edit: run sync-shared.sh
+shared/            copies of app/js agent, intent, spec, catalog, metrics and arbitrary. Don't edit: run sync-shared.sh
 sync-shared.sh     refreshes shared/ and builds app/extension/delegation-skill-extension.zip
 ```
 
@@ -46,6 +56,7 @@ Run `./sync-shared.sh` after changing the extension or any of the copied app mod
 
 ## Privacy
 
-Tabs are read only while a task is being watched or the agent is working. Password, card and one-time-code fields are
+Tabs are read only while a task is being watched, the agent is working, or recording is on (the person turns it on,
+can pause it, and can exclude sites). Password, card and one-time-code fields are
 never read or typed into. Pictures of the tab go to the site's judge like the app's built-in browser; the last one is kept
 as the task's evidence.

@@ -52,8 +52,35 @@ function ago(iso) {
 
 const userById = (id) => state.users.find((u) => u.id === id) || { id, display_name: 'Someone' };
 
+// ------------------------------------------------------------------ recording (arbitrary velocity)
+// Works signed in or not: the tasks stay in this browser until there's an account to keep them with.
+async function renderRecCards() {
+  const s = await chrome.runtime.sendMessage({ type: 'rec-get' }).catch(() => null);
+  if (!s) return;
+  const on = s.on && !s.paused;
+  for (const card of $$('[data-rec-card]')) {
+    let box = $('.rec-body', card);
+    if (!box) card.append((box = Object.assign(document.createElement('div'), { className: 'rec-body' })));
+    box.innerHTML = `<div class="small" style="margin:6px 0"><span class="dot ${on ? 'on' : ''}"></span>${on ? 'Recording' : s.on ? 'Paused' : 'Off'}${s.session ? ` · ${s.session.activeMinutes} active min this session` : ''} · ${s.tasks} task${s.tasks === 1 ? '' : 's'} so far</div>
+      <div class="row">${s.on
+        ? `<button class="btn btn-sm" data-r="${s.paused ? 'resume' : 'pause'}">${s.paused ? 'Resume' : 'Pause'}</button><button class="btn btn-sm btn-ghost" data-r="off">Turn off</button>`
+        : '<button class="btn btn-sm btn-primary" data-r="on">Turn on recording</button>'}
+        <button class="btn btn-sm btn-ghost" data-r="profile">My velocity ↗</button></div>`;
+    $$('[data-r]', box).forEach((b) => (b.onclick = () => recAction(b.dataset.r)));
+  }
+}
+
+async function recAction(act) {
+  if (act === 'profile') return chrome.tabs.create({ url: chrome.runtime.getURL('profile.html') });
+  if (act === 'on' && !confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers) with an occasional picture of the tab, and sent to the site’s model to name your tasks. The notes are dropped after that. You can pause, exclude sites or turn it off any time on the velocity page.')) return;
+  await chrome.runtime.sendMessage({ type: 'rec-set', ...(act === 'on' ? { on: true, paused: false } : act === 'off' ? { on: false } : { paused: act === 'pause' }) });
+  renderRecCards();
+}
+chrome.storage.onChanged.addListener((ch) => (ch.rec || ch.arbitrary) && renderRecCards());
+
 // ------------------------------------------------------------------ start
 async function start() {
+  renderRecCards();
   state.site = await A.site();
   state.me = await A.me();
   if (!state.me || !(await A.session())) return showSignIn();
@@ -85,8 +112,8 @@ async function showSignIn(error) {
     return err(`${e.message}. Check the site address below.`);
   }
   if (!c.supabaseUrl) {
-    body.innerHTML = `<p class="small">This site runs in demo mode, without accounts, so the extension has nothing to sign in to.
-      Try the demo in the app, or set up accounts (see the app’s README).</p>
+    body.innerHTML = `<p class="small">This site runs in demo mode, without accounts, so there’s nothing to sign in to yet.
+      Arbitrary velocity below works without one; for delegating, try the demo in the app.</p>
       <a class="btn" href="${esc(state.site)}/app/" target="_blank" rel="noopener">Open the app</a>`;
     return;
   }
@@ -152,6 +179,7 @@ $('#site-form').onsubmit = async (e) => {
 
 // ------------------------------------------------------------------ main
 async function showMain() {
+  chrome.runtime.sendMessage({ type: 'arb-sync' }).catch(() => {});
   $('#signin').hidden = true;
   $('#main').hidden = false;
   $('#me').textContent = state.me.display_name;
@@ -739,7 +767,7 @@ async function renderYou() {
   const all = [...state.tasks, ...imported.map((x) => x.data).filter(Boolean)].filter(own);
   const m = computeMetrics(all);
   const fmt = (v, s = '') => (v == null ? '—' : `${v}${s}`);
-  $('#velocity').innerHTML = `<h3>Your velocity</h3>
+  $('#velocity').innerHTML = `<h3>Your delegated velocity</h3>
     <div><span class="stat"><b>${fmt(m.velocity)}</b>verified h / week</span><span class="stat"><b>${fmt(m.throughput)}</b>tasks / week</span><span class="stat"><b>${fmt(m.cycleHours, ' h')}</b>cycle time</span></div>
     <p class="muted small">${m.verifiedCount} approved task${m.verifiedCount === 1 ? '' : 's'} in the last 8 weeks${imported.length ? `, including ${imported.length} brought in from a bundle` : ''}.
       ${m.firstPass != null ? `${Math.round(m.firstPass * 100)}% approved the first time.` : ''}</p>`;

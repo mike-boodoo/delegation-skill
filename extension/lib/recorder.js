@@ -1,0 +1,233 @@
+// The recorder behind arbitrary velocity (see app/js/arbitrary.js).
+//
+// Off until the person turns it on. While on, every 30 seconds that they're using Chrome it notes the tab in
+// front: the page and its title, what they clicked and typed since last time (never private fields), what
+// changed in the page text, and every few minutes a small picture of the tab (always when the page can't be
+// read as text). Sites the person excludes, Chrome's own pages and the extension's pages are never recorded.
+//
+// The notes for one stretch of work (a "session": up to 30 minutes, ended early by 5 minutes away) go to the
+// site's /api/derive, which returns the tasks they show. Without a model there, tasks are made per site from the
+// notes alone. The notes and pictures are then dropped; only the tasks are kept: in this browser, and with the
+// account when signed in.
+
+import { api, rest, session, me } from './api.js';
+import { activeTab, read, screenshot } from './tab.js';
+import { heuristicTasks, activeSecondsBetween } from '../shared/arbitrary.js';
+
+const SESSION_MAX_MS = 30 * 60e3;
+const AWAY_MS = 5 * 60e3;
+const IMAGE_EVERY_MIN = 7;
+const MAX_IMAGES = 4;
+const MAX_NOTES = 22000; // characters of timeline per session
+const KEEP_TASKS = 5000;
+
+const load = async () => (await chrome.storage.local.get('rec')).rec || { on: false, paused: false, exclude: [], seg: null, pending: [] };
+const save = (rec) => chrome.storage.local.set({ rec });
+export const tasks = async () => (await chrome.storage.local.get('arbitrary')).arbitrary || [];
+const saveTasks = (list) => chrome.storage.local.set({ arbitrary: list.slice(0, KEEP_TASKS) });
+
+export async function recording() {
+  const r = await load();
+  return r.on && !r.paused;
+}
+
+const hostOf = (url) => {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.host : null;
+  } catch {
+    return null;
+  }
+};
+const excluded = (host, list) => list.some((x) => host === x || host.endsWith('.' + x));
+const minuteOf = (seg, t) => Math.round(((t - seg.start) / 60e3) * 2) / 2;
+const notesLength = (seg) => seg.lines.reduce((a, l) => a + l.length + 1, 0);
+
+// What the panel and the profile page show.
+export async function status() {
+  const r = await load();
+  const seg = r.seg;
+  return {
+    on: r.on,
+    paused: r.paused,
+    exclude: r.exclude,
+    pending: r.pending.length,
+    session: seg ? { start: seg.start, minutes: Math.round((seg.last - seg.start) / 60e3), activeMinutes: seg.samples.length / 2, sites: [...new Set(seg.visits.map((v) => v.host))].slice(0, 6) } : null,
+    tasks: (await tasks()).length,
+  };
+}
+
+export async function configure({ on, paused, exclude }) {
+  const r = await load();
+  if (on === false && r.seg) await close(r); // keep what was recorded so far
+  if (typeof on === 'boolean') r.on = on;
+  if (typeof paused === 'boolean') r.paused = on === false ? false : paused;
+  if (Array.isArray(exclude)) r.exclude = [...new Set(exclude.map((h) => String(h).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean))].slice(0, 200);
+  if (r.seg && r.paused) await close(r);
+  await save(r);
+  return status();
+}
+
+let busy = false;
+// Every 30 seconds (the 'watch' alarm) and when a page loads.
+export async function tick({ flush = false } = {}) {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await load();
+    const now = Date.now();
+    if (r.seg && (flush || now - r.seg.last > AWAY_MS || now - r.seg.start > SESSION_MAX_MS)) await close(r);
+    if (r.on && !r.paused && !flush) await sample(r, now);
+    await save(r);
+    if (r.pending.length) await derivePending(r);
+  } finally {
+    busy = false;
+  }
+}
+
+async function sample(r, now) {
+  const idle = await chrome.idle.queryState(60).catch(() => 'active');
+  if (idle !== 'active') return;
+  const win = await chrome.windows.getLastFocused().catch(() => null);
+  if (!win?.focused) return; // they're in another app
+  const tab = await activeTab();
+  const host = tab && hostOf(tab.url);
+  if (!host || excluded(host, r.exclude)) return;
+  if (!r.seg) r.seg = { id: crypto.randomUUID(), start: now, last: now, lines: [], samples: [], visits: [], inputs: {}, images: [], key: '', text: '', lastImage: -99 };
+  const seg = r.seg;
+  const m = minuteOf(seg, now);
+  const page = await read(tab.id, { drain: 'rec' });
+  const title = (page?.title || tab.title || '').slice(0, 120);
+  const path = (() => {
+    try {
+      return new URL(tab.url).pathname.slice(0, 80);
+    } catch {
+      return '';
+    }
+  })();
+  const room = notesLength(seg) < MAX_NOTES;
+  const key = `${tab.url}|${title}`;
+  if (key !== seg.key) {
+    seg.lines.push(`[+${Math.floor(m)}] Opened "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
+    seg.key = key;
+    if (page?.text && room) {
+      seg.lines.push(`[+${Math.floor(m)}] Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+    }
+    seg.text = page?.text || '';
+  } else if (page?.text && page.text !== seg.text) {
+    const before = new Set(seg.text.split('\n').map((l) => l.trim()));
+    const added = page.text.split('\n').map((l) => l.trim()).filter((l) => l && !before.has(l)).join(' / ');
+    if (added && room) seg.lines.push(`[+${Math.floor(m)}] New on the page: ${added.slice(0, 400)}`);
+    seg.text = page.text;
+  }
+  for (const e of page?.events || []) {
+    const line = e.replace(/^\S+(?:\s?[AP]M)?\s/, '');
+    if (/^Opened /.test(line)) continue;
+    seg.inputs[host] = (seg.inputs[host] || 0) + 1;
+    if (notesLength(seg) < MAX_NOTES + 4000) seg.lines.push(`[+${Math.floor(m)}] ${line.slice(0, 200)}`);
+  }
+  if (page?.fields?.length && key !== seg.fieldsKey && room) {
+    seg.lines.push(`[+${Math.floor(m)}] Filled in: ${page.fields.slice(0, 8).join('; ').slice(0, 400)}`);
+    seg.fieldsKey = key;
+  }
+  seg.samples.push(m);
+  seg.visits.push({ min: m, host, title });
+  const unreadable = !page || !page.text?.trim();
+  if (seg.images.length < MAX_IMAGES && (m - seg.lastImage >= IMAGE_EVERY_MIN || (unreadable && m - seg.lastImage >= 2))) {
+    const data = await screenshot(tab, 640);
+    if (data) {
+      seg.images.push({ min: Math.floor(m), data });
+      seg.lastImage = m;
+    }
+  }
+  seg.last = now;
+}
+
+// A session ends: queue it to become tasks.
+async function close(r) {
+  const seg = r.seg;
+  r.seg = null;
+  if (!seg || seg.samples.length < 2) return; // under a minute of activity
+  r.pending.push(seg);
+  r.pending = r.pending.slice(-6);
+}
+
+async function derivePending(r) {
+  const seg = r.pending[0];
+  const minutes = Math.ceil((seg.last - seg.start) / 60e3) + 1;
+  let derived;
+  let by = 'local';
+  try {
+    const out = await api('/api/derive', { method: 'POST', body: { timeline: seg.lines.join('\n'), images: seg.images, minutes } });
+    derived = out.tasks || [];
+    by = out.model || 'model';
+  } catch (e) {
+    // A busy or unreachable site: try again next time, unless it has been waiting for an hour.
+    if (![400, 401, 404, 413, 422, 503].includes(e.status) && Date.now() - seg.last < 3600e3) return;
+    derived = heuristicTasks(seg);
+  }
+  const rows = derived.map((t, i) => {
+    const started = seg.start + t.from_min * 60e3;
+    return {
+      id: `${seg.id}-${i}`,
+      title: t.title,
+      category: t.category,
+      kind: t.kind,
+      completed: Boolean(t.completed),
+      outcome: t.outcome || null,
+      evidence: t.evidence || null,
+      estimate_min: t.estimate_min || null,
+      confidence: t.confidence ?? null,
+      active_seconds: activeSecondsBetween(seg.samples, t.from_min, t.to_min),
+      sites: t.sites || [],
+      started_at: new Date(started).toISOString(),
+      ended_at: new Date(Math.min(seg.last, Math.max(started, seg.start + (t.to_min + 0.5) * 60e3))).toISOString(),
+      derived_by: by,
+      removed: false,
+      synced: false,
+    };
+  });
+  const fresh = await load(); // the session may have moved on while the model worked
+  fresh.pending = fresh.pending.filter((s) => s.id !== seg.id);
+  await save(fresh);
+  Object.assign(r, { pending: fresh.pending });
+  await saveTasks([...rows.reverse(), ...(await tasks())]);
+  await sync().catch(() => {});
+  return rows.length;
+}
+
+// With an account: send tasks it doesn't have yet (also ones recorded before signing in, and removals).
+export async function sync() {
+  if (!(await session())) return { synced: 0 };
+  const self = await me();
+  const list = await tasks();
+  const todo = list.filter((t) => !t.synced);
+  if (!self || !todo.length) return { synced: 0 };
+  for (let i = 0; i < todo.length; i += 200) {
+    const chunk = todo.slice(i, i + 200);
+    await rest('arbitrary_tasks?on_conflict=owner_id,id', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates,return=minimal',
+      body: chunk.map(({ synced, ...t }) => ({ ...t, owner_id: self.id })),
+    });
+    const ids = new Set(chunk.map((t) => t.id));
+    const now = await tasks();
+    await saveTasks(now.map((t) => (ids.has(t.id) ? { ...t, synced: true } : t)));
+  }
+  return { synced: todo.length };
+}
+
+// The person says a task is wrong (or takes that back).
+export async function setRemoved(id, removed) {
+  const list = await tasks();
+  await saveTasks(list.map((t) => (t.id === id ? { ...t, removed, synced: false } : t)));
+  await sync().catch(() => {});
+}
+
+export async function clearAll() {
+  const r = await load();
+  r.seg = null;
+  r.pending = [];
+  await save(r);
+  await saveTasks([]);
+}

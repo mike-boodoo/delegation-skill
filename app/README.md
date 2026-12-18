@@ -200,6 +200,11 @@ It has the app's features in a side panel (tasks and reviews, delegating by text
 watching the tab you work in, the AI agent, velocity, memory, your data) and signs in with a code approved in the app.
 It reports work through `/api/observe` with source `extension`, so it shares the completion rule and trace with the app.
 
+**Arbitrary velocity:** with recording on, the extension writes down what the person does in Chrome and
+`/api/derive` turns each stretch into the tasks it shows, so velocity also counts work nobody delegated. It works
+without an account (on the demo site, or before signing in) and has its own page in the extension (“My velocity”).
+Math in `app/js/arbitrary.js`, server in `api/_lib/derive-core.js`, table `arbitrary_tasks`.
+
 ## Agent to agent: agent cards (A2A)
 
 Agents can delegate to agents. The site speaks the [A2A protocol](https://a2a-protocol.org) (v0.3, JSON-RPC),

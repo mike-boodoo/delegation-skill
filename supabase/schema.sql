@@ -359,6 +359,36 @@ drop policy if exists "owners delete imported tasks" on public.imported_tasks;
 create policy "owners delete imported tasks" on public.imported_tasks
   for delete to authenticated using (owner_id = auth.uid());
 
+-- Arbitrary velocity (app/js/arbitrary.js): tasks a model derived from what the person did in the browser
+-- while recording was on (the Chrome extension). Nobody delegated them; only the person sees them. The id is
+-- made on the device, so re-sending a task is harmless. "removed" keeps a task the person said was wrong
+-- out of their velocity.
+create table if not exists public.arbitrary_tasks (
+  owner_id       uuid not null references public.profiles (id) on delete cascade,
+  id             text not null check (char_length(id) <= 100),
+  title          text not null check (char_length(title) between 1 and 200),
+  category       text not null default 'other' check (char_length(category) <= 40),
+  kind           text not null default 'task' check (kind in ('task', 'browsing')),
+  completed      boolean not null default false,
+  outcome        text check (char_length(outcome) <= 300),
+  evidence       text check (char_length(evidence) <= 300),
+  estimate_min   integer check (estimate_min between 0 and 480),
+  confidence     real check (confidence between 0 and 1),
+  active_seconds integer not null default 0 check (active_seconds between 0 and 86400),
+  sites          jsonb not null default '[]'::jsonb check (jsonb_typeof(sites) = 'array' and length(sites::text) <= 2000),
+  started_at     timestamptz not null,
+  ended_at       timestamptz not null,
+  derived_by     text check (char_length(derived_by) <= 80), -- the model, or 'local' without one
+  removed        boolean not null default false,
+  created_at     timestamptz not null default now(),
+  primary key (owner_id, id)
+);
+create index if not exists arbitrary_tasks_owner_time on public.arbitrary_tasks (owner_id, started_at desc);
+alter table public.arbitrary_tasks enable row level security;
+drop policy if exists "owners manage their arbitrary tasks" on public.arbitrary_tasks;
+create policy "owners manage their arbitrary tasks" on public.arbitrary_tasks
+  for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
 -- Device sign-in (api/portable.js): a recorder or other app on the person's computer shows a code,
 -- the person approves it in the signed-in app, and the device gets its own session. Server only:
 -- no policies, so only the service role reads or writes it.

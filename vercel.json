@@ -17,6 +17,10 @@
       "destination": "/api/portable?op=observe"
     },
     {
+      "source": "/api/derive",
+      "destination": "/api/portable?op=derive"
+    },
+    {
       "source": "/api/bundle",
       "destination": "/api/portable?op=bundle"
     },
