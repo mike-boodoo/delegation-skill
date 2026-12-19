@@ -3,7 +3,7 @@
 # then builds the zip the site offers for download. Run after changing any of these app files.
 set -e
 cd "$(dirname "$0")"
-for f in agent.js intent.js spec.js catalog.js metrics.js arbitrary.js; do
+for f in agent.js intent.js spec.js catalog.js metrics.js arbitrary.js actions.js; do
   { echo "// Copied from app/js/$f by extension/sync-shared.sh; edit the original."; cat "../app/js/$f"; } > "shared/$f"
 done
 rm -f ../app/extension/delegation-skill-extension.zip

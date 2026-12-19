@@ -72,7 +72,8 @@ POST /api/skill    { "title": "Filed the March expense report", "transcript": "1
   -> { "name", "description", "instructions", "model" }   (the parts of a SKILL.md)
 ```
 
-Lines an agent did for the person (Claude in Chrome, for example) start with `[Agent]`; `method` says who did each task
+The response also has `actions`: the timeline as what it meant (`{ text, lines, agent }`, at most 25 words each,
+spanning tabs), and task titles name the goal at most 25 words long. Lines an agent did for the person (Claude in Chrome, for example) start with `[Agent]`; `method` says who did each task
 (`ai`, `assisted` or `manual`), and tasks carry `agent_seconds` next to `active_seconds`.
 
 When timeline lines start with a line number (`L7 [+3] Clicked …`), each task also returns `lines`: the line numbers

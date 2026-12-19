@@ -20,6 +20,7 @@
 import { api, rest, session, me } from './api.js';
 import { activeTab, read, screenshot, installLogger, unread } from './tab.js';
 import { heuristicTasks, activeSecondsBetween } from '../shared/arbitrary.js';
+import { figurative } from '../shared/actions.js';
 import * as dev from './devstore.js';
 
 const SESSION_MAX_MS = 30 * 60e3;
@@ -214,9 +215,12 @@ async function userPass(r, now, tab, host, { count, agentNow }) {
   const linesBefore = seg.lines.length;
   const key = `${url}|${title}`;
   if (key !== seg.key) {
-    addLine(seg, now, `${stamp(m)} Opened "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
+    // A page already seen this session is a tab they went back to: work moving between tabs reads as such.
+    const back = (seg.seen ||= []).includes(key);
+    addLine(seg, now, `${stamp(m)} ${back ? 'Back to' : 'Opened'} "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
     seg.key = key;
-    if (page?.text && room) addLine(seg, now, `${stamp(m)} Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+    if (!back) seg.seen = [...seg.seen, key].slice(-60);
+    if (!back && page?.text && room) addLine(seg, now, `${stamp(m)} Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
     seg.text = page?.text || '';
   } else if (page?.text && page.text !== seg.text) {
     const added = addedText(seg.text, page.text);
@@ -339,7 +343,7 @@ function linesOf(seg, t) {
   let host = '';
   const out = [];
   seg.lines.forEach((line, i) => {
-    const o = /^\[\+\d+\] Opened ".*" (\S+?)(?:\/|$| )/.exec(line);
+    const o = /^\[\+\d+\] (?:\[Agent\] )?(?:Opened|Back to) ".*" (\S+?)(?:\/|$| )/.exec(line);
     if (o) host = o[1];
     const at = seg.times?.[i] ?? seg.start;
     if (at >= from && at < to && (!sites.length || sites.some((h) => host === h || host.endsWith(h)))) out.push(i);
@@ -360,10 +364,12 @@ async function derivePending(r) {
   const seg = r.pending[0];
   const minutes = Math.ceil((seg.last - seg.start) / 60e3) + 1;
   let derived;
+  let actions = null; // what the lines meant, from the model; else worked out here
   let by = 'local';
   try {
     const out = await api('/api/derive', { method: 'POST', body: { timeline: seg.lines.map((l, i) => `L${i} ${l}`).join('\n'), images: seg.images, minutes } });
     derived = out.tasks || [];
+    if (Array.isArray(out.actions) && out.actions.length) actions = out.actions;
     by = out.model || 'model';
   } catch (e) {
     // A busy or unreachable site: try again next time, unless it has been waiting for an hour.
@@ -402,6 +408,7 @@ async function derivePending(r) {
       times: seg.times || [],
       derived_by: by,
       dev: Boolean(seg.dev),
+      actions: actions || figurative(seg.lines),
       tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, agent_seconds: row.agent_seconds, method: row.method, sites: row.sites, outcome: row.outcome, lines: linesOf(seg, derived[i]) })),
     }).catch(() => {});
   }

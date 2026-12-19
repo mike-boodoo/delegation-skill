@@ -36,6 +36,12 @@ Capabilities → Skills, or `~/.claude/skills/` for Claude Code) so Claude can d
 writes it (`/api/skill`) and turns names, amounts and other typed text into inputs; otherwise it's written on your
 computer from the recorded steps, with repeated steps written once.
 
+**What actions mean, not what was pressed:** the page log keeps context (the section or dialog a click was in, links'
+destinations, Enter in a field, copy and paste), and the transcript is shown as what it meant, at most 25 words an
+action, across tabs: “Carried “$1,240” from Flights to Lisbon to the Trip budget”, “Agent added “Buy milk” to My to-do”.
+With a model, `/api/derive` writes these (`actions`) and names tasks by the goal they served across tabs; without one,
+`app/js/actions.js` does it on the computer. The literal lines are one toggle away (Raw lines) and on hover.
+
 **Dev mode** (side panel → Dev view, or `dev.html` full width): while recording, it transcribes each action beside
 a picture of the tab, live (every few seconds while the view is open). When a session is sorted into tasks, the
 model also says which transcript lines made each task; those lines are highlighted in the task's color and number,

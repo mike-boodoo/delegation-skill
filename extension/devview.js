@@ -10,6 +10,7 @@
 import * as dev from './lib/devstore.js';
 import { CATEGORY_LABEL } from './shared/arbitrary.js';
 import { downloadSkill } from './lib/skill.js';
+import { figurative } from './shared/actions.js';
 
 const WHO = { ai: 'done by an agent', assisted: 'with an agent' };
 
@@ -25,7 +26,7 @@ const send = (m) => chrome.runtime.sendMessage(m);
 const strip = (line) => line.replace(/^\[\+\d+\]\s*/, '');
 
 export function mountDev(root, { wide = false, onBack } = {}) {
-  const ui = { status: null, sessions: [], open: null, onlyTasks: false, timer: null, frames: {} };
+  const ui = { status: null, sessions: [], open: null, onlyTasks: false, raw: false, timer: null, frames: {} };
   root.classList.add('dev', wide ? 'dev-wide' : 'dev-narrow');
   root.innerHTML = `
     <div class="dev-head">
@@ -36,13 +37,21 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     <div class="dev-controls"></div>
     <section class="dev-live"></section>
     <h3 class="dev-h">Sessions sorted into tasks</h3>
-    <label class="small check"><input type="checkbox" data-d="only" /> Only lines that made tasks</label>
+    <div class="row">
+      <label class="small check"><input type="checkbox" data-d="only" /> Only what made tasks</label>
+      <label class="small check" title="What was literally clicked and typed, instead of what it meant"><input type="checkbox" data-d="raw" /> Raw lines</label>
+    </div>
     <div class="dev-sessions"></div>`;
   root.querySelector('[data-d=back]')?.addEventListener('click', () => onBack());
   root.querySelector('[data-d=full]')?.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('dev.html') }));
   root.querySelector('[data-d=only]').onchange = (e) => {
     ui.onlyTasks = e.target.checked;
     renderSessions();
+  };
+  root.querySelector('[data-d=raw]').onchange = (e) => {
+    ui.raw = e.target.checked;
+    renderSessions();
+    renderLive();
   };
 
   async function refresh() {
@@ -108,7 +117,10 @@ export function mountDev(root, { wide = false, onBack } = {}) {
       <div class="dev-pair">
         <div class="dev-stage">${frame ? `<img src="${frame.data}" alt="The tab at ${esc(clock.format(frame.t))}" /><div class="stage-cap">${esc(clock.format(frame.t))}</div>` : `<div class="stage-empty">${s.on && !s.paused ? 'Waiting for activity in a tab…' : 'Not recording'}</div>`}</div>
         <div>
-          <ol class="tx live">${lines.slice(from).map((l, i) => `<li><time>${times[from + i] ? esc(clock.format(times[from + i])) : ''}</time><span>${esc(strip(l))}</span></li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ol>
+          <ol class="tx live">${(ui.raw
+            ? lines.slice(from).map((l, i) => `<li><time>${times[from + i] ? esc(clock.format(times[from + i])) : ''}</time><span>${esc(strip(l))}</span></li>`)
+            : figurative(lines).filter((a) => a.lines.at(-1) >= from).map((a) => `<li class="${a.agent ? 'agent' : ''}" title="${esc(a.lines.map((i) => strip(lines[i])).join('\n'))}"><time>${times[a.lines.at(-1)] ? esc(clock.format(times[a.lines.at(-1)])) : ''}</time><span>${esc(a.text)}</span></li>`)
+          ).join('') || '<li class="muted">Nothing yet.</li>'}</ol>
           ${lines.length ? '<p class="muted small">Not sorted into tasks yet: that happens when the session ends (5 minutes away, or 30 minutes in) or you press “Make tasks now”.</p>' : ''}
         </div>
       </div>`;
@@ -139,11 +151,13 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     box.innerHTML = ui.sessions.map((sess) => {
       const { map, tasks } = lineMap(sess);
       const open = sess.id === ui.open;
-      const pct = sess.lines.length ? Math.round((map.size / sess.lines.length) * 100) : 0;
+      const acts = sess.actions?.length ? sess.actions : figurative(sess.lines);
+      const inTasks = acts.filter((a) => a.lines.some((i) => map.has(i))).length;
+      const pct = acts.length ? Math.round((inTasks / acts.length) * 100) : 0;
       return `<div class="card dev-session ${open ? 'open' : ''}" data-s="${esc(sess.id)}">
         <button class="dev-sum" data-open="${esc(sess.id)}">
           <b>${esc(short.format(sess.start))}–${esc(clock.format(sess.last))}</b>
-          <span class="muted small">${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${pct}% of ${sess.lines.length} actions in tasks${sess.derived_by === 'local' ? ' · sorted without a model' : ''}</span>
+          <span class="muted small">${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${inTasks} of ${acts.length} actions (${pct}%) in tasks${sess.derived_by === 'local' ? ' · sorted without a model' : ''}</span>
         </button>
         ${open ? sessionBody(sess, map, tasks) : ''}
       </div>`;
@@ -162,14 +176,35 @@ export function mountDev(root, { wide = false, onBack } = {}) {
         <span><b>${esc(t.title)}</b><span class="muted small"> · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${t.completed ? 'finished' : 'not finished'}${WHO[t.method] ? ` · ${WHO[t.method]}` : ''} · ${t.lines.length} action${t.lines.length === 1 ? '' : 's'}</span>
         ${t.lines.length ? `<button class="btn btn-sm btn-ghost skill-btn" data-skill="${n}" title="Download a SKILL.md that teaches Claude to do this again">Make a skill</button>` : ''}</span></li>`).join('')
       + `<li class="leg"><span class="sw arb">–</span><span class="muted small">Arbitrary: actions that weren’t part of a task${browsing.length ? ` (incl. browsing: ${esc(browsing.map((b) => b.title).join('; '))})` : ''}</span></li>`;
+    // What it meant (default): each action takes the task most of its lines belong to.
+    if (!ui.raw) {
+      const acts = sess.actions?.length ? sess.actions : figurative(sess.lines);
+      const items = acts.map((a) => {
+        const votes = {};
+        a.lines.forEach((i) => map.has(i) && (votes[map.get(i)] = (votes[map.get(i)] || 0) + 1));
+        const top = Object.entries(votes).sort((x, y) => y[1] - x[1])[0];
+        const n = top ? +top[0] : null;
+        if (ui.onlyTasks && n == null) return '';
+        const c = n == null ? OTHER : COLORS[n % COLORS.length];
+        const first = a.lines[0] ?? 0;
+        return `<li class="${n == null ? 'arb' : 'in-task'}${a.agent ? ' agent' : ''}" data-line="${first}" data-task="${n ?? ''}" style="--c:${c}" title="${esc(a.lines.map((i) => strip(sess.lines[i] || '')).join('\n'))}">
+          <time>${sess.times[a.lines.at(-1) ?? first] ? esc(clock.format(sess.times[a.lines.at(-1) ?? first])) : ''}</time>
+          <span class="tag">${n == null ? '' : n + 1}</span><span>${esc(a.text)}</span></li>`;
+      }).join('');
+      return pairOf(legend, items);
+    }
     const lines = sess.lines.map((l, i) => {
       const n = map.get(i);
       if (ui.onlyTasks && n == null) return '';
       const c = n == null ? OTHER : COLORS[n % COLORS.length];
-      return `<li class="${n == null ? 'arb' : 'in-task'}${/^\[\+\d+\] \[(Agent|AI)\]/.test(l) ? ' agent' : ''}" data-line="${i}" style="--c:${c}">
+      return `<li class="${n == null ? 'arb' : 'in-task'}${/^\[\+\d+\] \[(Agent|AI)\]/.test(l) ? ' agent' : ''}" data-line="${i}" data-task="${n ?? ''}" style="--c:${c}">
         <time>${sess.times[i] ? esc(clock.format(sess.times[i])) : ''}</time>
         <span class="tag">${n == null ? '' : n + 1}</span><span>${esc(strip(l))}</span></li>`;
     }).join('');
+    return pairOf(legend, lines);
+  }
+
+  function pairOf(legend, lines) {
     return `<ul class="legend">${legend}</ul>
       <div class="dev-pair">
         <div>
@@ -248,7 +283,7 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     }));
     // Hovering a task in the legend picks out its lines.
     el.querySelectorAll('.leg[data-task]').forEach((lg) => {
-      lg.onmouseenter = () => el.querySelector('.tx').classList.add('focus') || el.querySelectorAll('.tx li').forEach((x) => x.classList.toggle('hi', map.get(+x.dataset.line) === +lg.dataset.task));
+      lg.onmouseenter = () => el.querySelector('.tx').classList.add('focus') || el.querySelectorAll('.tx li').forEach((x) => x.classList.toggle('hi', x.dataset.task !== '' && +x.dataset.task === +lg.dataset.task));
       lg.onmouseleave = () => el.querySelector('.tx').classList.remove('focus');
     });
     show(frames[0], 0);

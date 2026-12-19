@@ -15,6 +15,8 @@
 //   counted  kind "task", completed, confidence >= 0.6 (or derived without a model), not removed by the person
 // Browsing with nothing produced (reading, watching, scrolling) is kept as active time but earns no credit.
 
+import { figurative, productive, clampWords } from './actions.js';
+
 export const CATEGORIES = ['writing', 'coding', 'design', 'research', 'communication', 'planning', 'data', 'admin', 'learning', 'personal', 'other'];
 export const CATEGORY_LABEL = {
   writing: 'Writing', coding: 'Coding', design: 'Design', research: 'Research', communication: 'Communication',
@@ -111,9 +113,10 @@ const HOST_CATEGORY = [
 ];
 const categoryOf = (host) => (HOST_CATEGORY.find(([re]) => re.test(host)) || [, 'other'])[1];
 
-// segment: { samples: [minute, …], visits: [{ min, host, title }], inputs: { host: n },
+// segment: { samples: [minute, …], visits: [{ min, host, title }], inputs: { host: n }, lines, times, start,
 //            agentSamples, agentVisits, agentInputs: the same for an agent working for the person }
-// One task per site; `method` says who did it: 'ai' (only an agent), 'assisted' (both), 'manual'.
+// Without a model: one task per site, or per group of sites the work was carried between (a copy on one, a paste on
+// another), named after what was done there (lib actions.js) rather than the page. `method`: who did it.
 export function heuristicTasks(seg) {
   const byHost = {};
   const add = (v) => {
@@ -124,28 +127,56 @@ export function heuristicTasks(seg) {
   };
   (seg.visits || []).forEach(add);
   (seg.agentVisits || []).forEach(add);
-  return Object.values(byHost)
-    .map((h) => {
-      const title = Object.entries(h.titles).sort((a, b) => b[1] - a[1])[0]?.[0] || h.host;
-      const mine = seg.inputs?.[h.host] || 0;
-      const agent = seg.agentInputs?.[h.host] || 0;
+  // What was done, and on which site each action happened.
+  const lines = seg.lines || [];
+  const hostAt = [];
+  const cur = { user: '', agent: '' };
+  lines.forEach((l, i) => {
+    const who = /^\[\+\d+\] \[(Agent|AI)\]/.test(l) ? 'agent' : 'user';
+    const o = /(?:Opened|Back to) ".*?" (\S+)/.exec(l);
+    if (o) cur[who] = o[1].replace(/\/.*$/, '');
+    hostAt[i] = cur[who];
+  });
+  const actions = figurative(lines);
+  // Sites joined by work carried between them are one task.
+  const parent = {};
+  const find = (h) => (parent[h] && parent[h] !== h ? (parent[h] = find(parent[h])) : h);
+  for (const a of actions) {
+    const hosts = [...new Set(a.lines.map((i) => hostAt[i]).filter((h) => h && byHost[h]))];
+    for (const h of hosts.slice(1)) parent[find(h)] = find(hosts[0]);
+  }
+  const groups = {};
+  for (const h of Object.values(byHost)) (groups[find(h.host)] ||= []).push(h);
+  return Object.values(groups)
+    .map((hs) => {
+      const hosts = hs.map((h) => h.host);
+      const from = Math.min(...hs.map((h) => h.from));
+      const to = Math.max(...hs.map((h) => h.to));
+      const mine = hosts.reduce((a, h) => a + (seg.inputs?.[h] || 0), 0);
+      const agent = hosts.reduce((a, h) => a + (seg.agentInputs?.[h] || 0), 0);
       const inputs = mine + agent;
-      const category = categoryOf(h.host);
-      const made = inputs >= 3 && (category !== 'personal' || agent > 0);
+      const done = actions.filter((a) => productive(a) && a.lines.some((i) => hosts.includes(hostAt[i])));
+      const top = Object.entries(Object.assign({}, ...hs.map((h) => h.titles))).sort((a, b) => b[1] - a[1])[0]?.[0] || hosts[0];
+      const category = categoryOf(hosts[0]);
+      const made = (inputs >= 3 || done.length > 0) && (category !== 'personal' || agent > 0 || done.length > 1);
       const method = agent && mine ? 'assisted' : agent ? 'ai' : 'manual';
-      const who = method === 'ai' ? 'An agent worked on' : method === 'assisted' ? 'Worked with an agent on' : 'Worked on';
+      const first = done[0]?.text.replace(/^Agent /, '').replace(/^./, (c) => c.toUpperCase());
+      const title = made && first
+        ? clampWords(`${first}${done.length > 1 ? `, and ${done.length - 1} more` : ''}`)
+        : `${made ? 'Worked on' : 'Read'} ${clampWords(top, 12)}${top.includes(hosts[0]) ? '' : ` (${hosts.join(', ')})`}`;
       return {
-        title: `${made ? who : 'Read'} ${title.slice(0, 80)}${title.includes(h.host) ? '' : ` (${h.host})`}`,
+        title,
         category,
         kind: made ? 'task' : 'browsing',
         completed: made,
-        outcome: made ? `${inputs} edits or actions on ${h.host}${agent ? ` (${agent} by an agent)` : ''}` : null,
+        outcome: made ? clampWords(done.length ? done.slice(0, 3).map((a) => a.text).join('; ') : `${inputs} edits or actions on ${hosts.join(', ')}`) : null,
         estimate_min: null,
         confidence: null,
-        from_min: h.from,
-        to_min: h.to,
-        sites: [h.host],
+        from_min: from,
+        to_min: to,
+        sites: hosts.slice(0, 5),
         method,
+        lines: done.flatMap((a) => a.lines),
       };
     })
     .filter((t) => activeSecondsBetween(seg.samples || [], t.from_min, t.to_min) + activeSecondsBetween(seg.agentSamples || [], t.from_min, t.to_min) >= 60);
