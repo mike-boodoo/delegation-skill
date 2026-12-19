@@ -5,6 +5,8 @@
 import * as A from './lib/api.js';
 import { arbitraryMetrics, creditMinutes, counts, CATEGORY_LABEL } from './shared/arbitrary.js';
 import { computeMetrics } from './shared/metrics.js';
+import * as dev from './lib/devstore.js';
+import { downloadSkill } from './lib/skill.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -16,7 +18,10 @@ const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'sho
 const weekFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-const state = { me: null, tasks: [], delegated: null, status: null, table: false };
+const state = { me: null, tasks: [], delegated: null, status: null, table: false, sessions: [] };
+const WHO = { ai: 'Done by an agent', assisted: 'With an agent' };
+// The recorded session a task came from (its id starts with the session's), if this browser still has it.
+const sessionOf = (t) => state.sessions.find((s) => t.id.startsWith(s.id + '-'));
 
 function toast(msg) {
   const el = $('#toast');
@@ -42,6 +47,7 @@ async function load() {
   const byId = new Map(account.map((t) => [t.id, { ...t, synced: true }]));
   for (const t of local) if (!t.synced || !byId.has(t.id)) byId.set(t.id, t);
   state.tasks = [...byId.values()].sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
+  state.sessions = await dev.sessions().catch(() => []);
   render();
 }
 
@@ -84,7 +90,7 @@ function renderRec() {
 }
 
 export async function recAction(act, button) {
-  if (act === 'on' && !confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers) with an occasional picture of the tab, and sent to the site’s model to name your tasks. The notes are dropped after that. You can pause, exclude sites or turn it off any time.')) return;
+  if (act === 'on' && !confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers), including what an agent like Claude does for you in any tab, with an occasional picture of the tab, and sent to the site’s model to name your tasks. Pictures are dropped after that; the transcripts of your last 8 sessions stay in this browser so you can turn a task into a skill. You can pause, exclude sites or turn it off any time.')) return;
   if (button) button.disabled = true;
   try {
     if (act === 'flush') {
@@ -182,12 +188,29 @@ function renderTasks() {
     const status = t.kind === 'browsing' ? 'Browsing' : t.completed ? (counts(t) ? 'Done' : 'Done, low confidence') : 'Not finished';
     return `${head}<div class="atask ${t.removed ? 'removed' : ''}">
       <div><div class="t">${esc(t.title)}</div>
-        <div class="meta">${timeFmt.format(new Date(t.started_at))} · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${status}${t.sites?.length ? ` · ${esc(t.sites.join(', '))}` : ''}${t.derived_by === 'local' ? ' · named without a model' : ''}</div>
+        <div class="meta">${timeFmt.format(new Date(t.started_at))} · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${status}${t.sites?.length ? ` · ${esc(t.sites.join(', '))}` : ''}${WHO[t.method] ? ` · ${WHO[t.method]}` : ''}${t.derived_by === 'local' ? ' · named without a model' : ''}</div>
         ${t.outcome ? `<div class="meta">${esc(t.outcome)}</div>` : ''}</div>
       <div class="credit">${credit ? `<b>${mins(credit)}</b>` : '<span class="muted">—</span>'}<div class="meta">${mins((t.active_seconds || 0) / 60)} active${t.estimate_min ? ` · est. ${mins(t.estimate_min)}` : ''}</div>
+        ${t.kind === 'task' && sessionOf(t) ? `<button class="btn btn-sm btn-ghost" data-skill="${esc(t.id)}" title="Download a SKILL.md that teaches Claude to do this again">Make a skill</button>` : ''}
         <button class="btn btn-sm btn-ghost" data-remove="${esc(t.id)}" data-removed="${t.removed ? '1' : ''}">${t.removed ? 'Put back' : 'Remove'}</button></div>
     </div>`;
   }).join('');
+  $$('[data-skill]').forEach((b) => (b.onclick = async () => {
+    const t = state.tasks.find((x) => x.id === b.dataset.skill);
+    const sess = t && sessionOf(t);
+    const st = sess?.tasks.find((x) => x.id === t.id);
+    if (!st) return;
+    b.disabled = true;
+    b.textContent = 'Writing…';
+    try {
+      const s = await downloadSkill({ ...t, ...st }, st.lines.map((i) => sess.lines[i]));
+      b.textContent = s.by === 'local' ? 'Downloaded (written here)' : 'Downloaded';
+    } catch (err) {
+      b.textContent = 'Try again';
+      b.title = err.message;
+    }
+    b.disabled = false;
+  }));
   $$('[data-remove]').forEach((b) => (b.onclick = async () => {
     const removed = !b.dataset.removed;
     const t = state.tasks.find((x) => x.id === b.dataset.remove);

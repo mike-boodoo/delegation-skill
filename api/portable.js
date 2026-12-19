@@ -20,6 +20,7 @@
 //      screen). The judge reads it, the shared completion rule (app/js/completion.js) reads the
 //      task's saved trace, and the task is updated as the person: progress, then completed.
 // POST /api/derive { timeline, images?, minutes } -> { tasks, model }  (arbitrary velocity; see app/js/arbitrary.js)
+// POST /api/skill { title, transcript, sites? } -> { name, description, instructions, model }  (a SKILL.md from a recorded task)
 // GET  /api/bundle                     -> the person's delegation bundle (portable.md)
 //
 // Env: SUPABASE_URL, SUPABASE_ANON_KEY (accounts), SUPABASE_SERVICE_ROLE_KEY (device sign-in),
@@ -29,6 +30,7 @@ import crypto from 'node:crypto';
 import { hasDb, hasAuth, rest, one, q, userRest, userFromRequest } from './_lib/db.js';
 import { judgeObservation } from './_lib/judge-core.js';
 import { deriveTasks, deriveConfigured } from './_lib/derive-core.js';
+import { makeSkill, skillConfigured } from './_lib/skill-core.js';
 import { applyVerdict } from '../app/js/completion.js';
 import { buildBundle } from '../app/js/portable.js';
 
@@ -205,7 +207,7 @@ async function observe(req, me) {
   return { verdict, streak: r.streak, low_streak: r.lowStreak, finished: r.finished, task: brief(row) };
 }
 
-const ARBITRARY_COLUMNS = 'id,title,category,kind,completed,outcome,evidence,estimate_min,confidence,active_seconds,sites,started_at,ended_at,derived_by';
+const ARBITRARY_COLUMNS = 'id,title,category,kind,completed,outcome,evidence,estimate_min,confidence,active_seconds,agent_seconds,method,sites,started_at,ended_at,derived_by';
 
 async function bundle(req, me) {
   const { me: person, tasks } = await myTasks(me);
@@ -236,6 +238,14 @@ export default async function handler(req, res) {
       if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
       const b = req.body || {};
       return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes }));
+    }
+    if (op === 'skill') {
+      if (req.method === 'GET') return res.status(200).json({ configured: skillConfigured() });
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
+      if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
+      const b = req.body || {};
+      return res.status(200).json(await makeSkill({ title: b.title, transcript: b.transcript, sites: b.sites }));
     }
 
     const signedIn = ['device-info', 'device-approve', 'tasks', 'observe', 'bundle'];

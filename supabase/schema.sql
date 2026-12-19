@@ -375,6 +375,8 @@ create table if not exists public.arbitrary_tasks (
   estimate_min   integer check (estimate_min between 0 and 480),
   confidence     real check (confidence between 0 and 1),
   active_seconds integer not null default 0 check (active_seconds between 0 and 86400),
+  agent_seconds  integer not null default 0 check (agent_seconds between 0 and 86400), -- an agent working for them
+  method         text not null default 'manual' check (method in ('manual', 'ai', 'assisted')),
   sites          jsonb not null default '[]'::jsonb check (jsonb_typeof(sites) = 'array' and length(sites::text) <= 2000),
   started_at     timestamptz not null,
   ended_at       timestamptz not null,
@@ -383,6 +385,9 @@ create table if not exists public.arbitrary_tasks (
   created_at     timestamptz not null default now(),
   primary key (owner_id, id)
 );
+-- Tables made before agents were recorded:
+alter table public.arbitrary_tasks add column if not exists agent_seconds integer not null default 0 check (agent_seconds between 0 and 86400);
+alter table public.arbitrary_tasks add column if not exists method text not null default 'manual' check (method in ('manual', 'ai', 'assisted'));
 create index if not exists arbitrary_tasks_owner_time on public.arbitrary_tasks (owner_id, started_at desc);
 alter table public.arbitrary_tasks enable row level security;
 drop policy if exists "owners manage their arbitrary tasks" on public.arbitrary_tasks;

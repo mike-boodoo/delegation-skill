@@ -5,13 +5,20 @@
 // changed in the page text, and every few minutes a small picture of the tab (always when the page can't be
 // read as text). Sites the person excludes, Chrome's own pages and the extension's pages are never recorded.
 //
-// The notes for one stretch of work (a "session": up to 30 minutes, ended early by 5 minutes away) go to the
-// site's /api/derive, which returns the tasks they show. Without a model there, tasks are made per site from the
-// notes alone. The notes and pictures are then dropped; only the tasks are kept: in this browser, and with the
-// account when signed in.
+// Agents working for the person (Claude in Chrome, or this extension's own agent) are recorded too, even when the
+// person is idle or in another app: every page carries the activity log while recording is on (lib/logger.js), and
+// each look also follows tabs where something happened that the person couldn't have done (a tab not in front, a page
+// without focus), or that a debugger is attached to (how Claude in Chrome drives a tab; needs the optional "debugger"
+// permission, used only to list which tabs are attached). Those lines are marked [Agent].
+//
+// The notes for one stretch of work (a "session": up to 30 minutes, ended early by 5 minutes with nobody, person or
+// agent, doing anything) go to the site's /api/derive, which returns the tasks they show and who did them. Without a
+// model there, or signed out, tasks are made per site from the notes alone. Pictures are then dropped; the tasks are
+// kept (in this browser, and with the account when signed in), and so is the transcript of the last 8 sessions, in
+// this browser only, so a session or a task can be turned into a skill (lib/skill.js).
 
 import { api, rest, session, me } from './api.js';
-import { activeTab, read, screenshot } from './tab.js';
+import { activeTab, read, screenshot, installLogger, unread } from './tab.js';
 import { heuristicTasks, activeSecondsBetween } from '../shared/arbitrary.js';
 import * as dev from './devstore.js';
 
@@ -24,8 +31,12 @@ const KEEP_TASKS = 5000;
 const FRAME_EVERY_MS = 4000; // dev mode: at most one picture per 4 s, when something changed…
 const FRAME_IDLE_MS = 15000; // …or every 15 s regardless
 const MAX_FRAMES = 160; // per session; past that, every other frame is dropped
+const MAX_AGENT_TABS = 6; // tabs followed per look besides the one in front
+const PROBE_TABS = 40;
+const LOGGER_ID = 'dc-logger';
 
 const load = async () => (await chrome.storage.local.get('rec')).rec || { on: false, paused: false, dev: false, exclude: [], seg: null, pending: [] };
+const newSeg = (r, now) => (r.seg ||= { id: crypto.randomUUID(), start: now, last: now, lines: [], times: [], samples: [], agentSamples: [], visits: [], agentVisits: [], inputs: {}, agentInputs: {}, images: [], key: '', text: '', tabs: {}, lastImage: -99, dev: Boolean(r.dev), lastFrame: 0, frames: 0 });
 const save = (rec) => chrome.storage.local.set({ rec });
 export const tasks = async () => (await chrome.storage.local.get('arbitrary')).arbitrary || [];
 const saveTasks = (list) => chrome.storage.local.set({ arbitrary: list.slice(0, KEEP_TASKS) });
@@ -62,8 +73,10 @@ export async function status() {
     dev: Boolean(r.dev),
     exclude: r.exclude,
     pending: r.pending.length,
-    session: seg ? { start: seg.start, minutes: Math.round((seg.last - seg.start) / 60e3), activeMinutes: seg.samples.length / 2, sites: [...new Set(seg.visits.map((v) => v.host))].slice(0, 6) } : null,
+    session: seg ? { start: seg.start, minutes: Math.round((seg.last - seg.start) / 60e3), activeMinutes: seg.samples.length / 2, agentMinutes: (seg.agentSamples || []).length / 2, sites: [...new Set([...seg.visits, ...(seg.agentVisits || [])].map((v) => v.host))].slice(0, 6) } : null,
     tasks: (await tasks()).length,
+    agents: await canSeeDebugger(),
+    lastLook: r.lastLook || null,
   };
 }
 
@@ -76,7 +89,46 @@ export async function configure({ on, paused, exclude, dev: devMode }) {
   if (Array.isArray(exclude)) r.exclude = [...new Set(exclude.map((h) => String(h).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean))].slice(0, 200);
   if (r.seg && r.paused) await close(r);
   await save(r);
+  await registerLogger(r.on && !r.paused);
   return status();
+}
+
+// The activity log in every page from the start while recording is on (so pages an agent opens in the background
+// are covered), and nowhere when it's off.
+export async function registerLogger(want) {
+  try {
+    const have = (await chrome.scripting.getRegisteredContentScripts({ ids: [LOGGER_ID] })).length > 0;
+    if (want && !have) await chrome.scripting.registerContentScripts([{ id: LOGGER_ID, matches: ['http://*/*', 'https://*/*'], js: ['lib/logger.js'], runAt: 'document_start', persistAcrossSessions: true }]);
+    if (!want && have) await chrome.scripting.unregisterContentScripts({ ids: [LOGGER_ID] });
+  } catch {}
+}
+
+// "Refresh recorder": put the log in every open page (pages open before recording started or before the extension
+// was updated have none), make sure new pages get it, unstick a look that never finished, and look now.
+export async function refresh() {
+  busy = false;
+  const r = await load();
+  const on = r.on && !r.paused;
+  await registerLogger(on);
+  let pages = 0;
+  if (on) {
+    const tabs = (await chrome.tabs.query({})).filter((t) => hostOf(t.url) && !excluded(hostOf(t.url), r.exclude));
+    for (const t of tabs) if (await installLogger(t.id)) pages++;
+  }
+  await tick();
+  return { ...(await status()), pages };
+}
+
+// Tabs a debugger is attached to: Claude in Chrome (and other agents) drive tabs this way. Only with the optional
+// "debugger" permission, and only to list targets: this extension never attaches.
+export const canSeeDebugger = () => chrome.permissions.contains({ permissions: ['debugger'] }).catch(() => false);
+async function drivenTabs() {
+  if (!chrome.debugger?.getTargets || !(await canSeeDebugger())) return new Set();
+  try {
+    return new Set((await chrome.debugger.getTargets()).filter((t) => t.attached && t.tabId != null && t.type === 'page').map((t) => t.tabId));
+  } catch {
+    return new Set();
+  }
 }
 
 let busy = false;
@@ -103,7 +155,7 @@ export async function note() {
   busy = true;
   try {
     const r = await load();
-    if (!r.on || r.paused || !r.dev) return;
+      if (!r.on || r.paused || !r.dev) return;
     await sample(r, Date.now(), { count: false });
     await save(r);
   } finally {
@@ -112,56 +164,80 @@ export async function note() {
 }
 
 async function sample(r, now, { count = true } = {}) {
-  const idle = await chrome.idle.queryState(60).catch(() => 'active');
-  if (idle !== 'active') return;
-  const win = await chrome.windows.getLastFocused().catch(() => null);
-  if (!win?.focused) return; // they're in another app
-  const tab = await activeTab();
-  const host = tab && hostOf(tab.url);
-  if (!host || excluded(host, r.exclude)) return;
-  if (!r.seg) r.seg = { id: crypto.randomUUID(), start: now, last: now, lines: [], times: [], samples: [], visits: [], inputs: {}, images: [], key: '', text: '', lastImage: -99, dev: Boolean(r.dev), lastFrame: 0, frames: 0 };
-  if (r.dev) r.seg.dev = true;
-  const seg = r.seg;
+  r.lastLook = now;
+  const [idle60, idle15, win, driven] = await Promise.all([
+    chrome.idle.queryState(60).catch(() => 'active'),
+    chrome.idle.queryState(15).catch(() => 'active'),
+    chrome.windows.getLastFocused().catch(() => null),
+    drivenTabs(),
+  ]);
+  const present = idle60 === 'active' && Boolean(win?.focused);
+  const front = await activeTab();
+  let userTab = null;
+  if (present && front && !driven.has(front.id)) {
+    const host = hostOf(front.url);
+    // Activity in front while the person hasn't touched the keyboard or mouse for 15 s is an agent's.
+    if (host && !excluded(host, r.exclude)) userTab = await userPass(r, now, front, host, { count, agentNow: idle15 !== 'active' });
+  }
+  // Away (no keyboard or mouse for a minute, or in another app), nothing that happens in a page is the person's.
+  await agentPass(r, now, { count, skip: present && front ? front.id : null, driven, away: !present });
+}
+
+const stamp = (m) => `[+${Math.floor(m)}]`;
+const pathOf = (url) => {
+  try {
+    return new URL(url).pathname.slice(0, 80);
+  } catch {
+    return '';
+  }
+};
+// A log line from the page: drop its clock, and say who acted.
+const eventLine = (e, agent) => {
+  let line = e.replace(/^\S+(?:\s?[AP]M)?\s/, '');
+  const bg = /^\[bg\] /.test(line);
+  line = line.replace(/^\[bg\] /, '');
+  if (/^\[AI\] /.test(line)) return line;
+  return (agent || bg ? '[Agent] ' : '') + line;
+};
+
+// The tab in front, as the person uses it (true when this look counted as their time).
+async function userPass(r, now, tab, host, { count, agentNow }) {
+  const seg = newSeg(r, now);
+  if (r.dev) seg.dev = true;
   const m = minuteOf(seg, now);
   const page = await read(tab.id, { drain: 'rec' });
   const title = (page?.title || tab.title || '').slice(0, 120);
   // The page's own address: during a navigation the tab already shows the next one while the old page answers.
   const url = page?.url || tab.url;
-  const path = (() => {
-    try {
-      return new URL(url).pathname.slice(0, 80);
-    } catch {
-      return '';
-    }
-  })();
+  const path = pathOf(url);
   const room = notesLength(seg) < MAX_NOTES;
   const linesBefore = seg.lines.length;
   const key = `${url}|${title}`;
   if (key !== seg.key) {
-    addLine(seg, now, `[+${Math.floor(m)}] Opened "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
+    addLine(seg, now, `${stamp(m)} Opened "${title}" ${host}${path === '/' ? '' : path}${page ? '' : ' (the page can’t be read as text)'}`);
     seg.key = key;
-    if (page?.text && room) {
-      addLine(seg, now, `[+${Math.floor(m)}] Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
-    }
+    if (page?.text && room) addLine(seg, now, `${stamp(m)} Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
     seg.text = page?.text || '';
   } else if (page?.text && page.text !== seg.text) {
-    const before = new Set(seg.text.split('\n').map((l) => l.trim()));
-    const added = page.text.split('\n').map((l) => l.trim()).filter((l) => l && !before.has(l)).join(' / ');
-    if (added && room) addLine(seg, now, `[+${Math.floor(m)}] New on the page: ${added.slice(0, 400)}`);
+    const added = addedText(seg.text, page.text);
+    if (added && room) addLine(seg, now, `${stamp(m)} New on the page: ${added.slice(0, 400)}`);
     seg.text = page.text;
   }
+  let agentActs = 0;
   for (const e of page?.events || []) {
-    const line = e.replace(/^\S+(?:\s?[AP]M)?\s/, '');
-    if (/^Opened /.test(line)) continue;
-    seg.inputs[host] = (seg.inputs[host] || 0) + 1;
-    if (notesLength(seg) < MAX_NOTES + 4000) addLine(seg, now, `[+${Math.floor(m)}] ${line.slice(0, 200)}`);
+    const line = eventLine(e, agentNow);
+    if (/^(\[Agent\] |\[AI\] )?Opened /.test(line)) continue;
+    if (/^\[(Agent|AI)\] /.test(line)) agentActs++;
+    else seg.inputs[host] = (seg.inputs[host] || 0) + 1;
+    if (notesLength(seg) < MAX_NOTES + 4000) addLine(seg, now, `${stamp(m)} ${line.slice(0, 200)}`);
   }
+  if (agentActs) markAgent(seg, now, m, host, title, agentActs, count);
   if (page?.fields?.length && key !== seg.fieldsKey && room) {
-    addLine(seg, now, `[+${Math.floor(m)}] Filled in: ${page.fields.slice(0, 8).join('; ').slice(0, 400)}`);
+    addLine(seg, now, `${stamp(m)} Filled in: ${page.fields.slice(0, 8).join('; ').slice(0, 400)}`);
     seg.fieldsKey = key;
   }
   if (seg.dev) await devFrame(seg, tab, now, seg.lines.length !== linesBefore);
-  if (!count) return;
+  if (!count) return tab;
   seg.samples.push(m);
   seg.visits.push({ min: m, host, title });
   const unreadable = !page || !page.text?.trim();
@@ -173,6 +249,70 @@ async function sample(r, now, { count = true } = {}) {
     }
   }
   seg.last = now;
+  return tab;
+}
+
+function addedText(before, after) {
+  const had = new Set((before || '').split('\n').map((l) => l.trim()));
+  return after.split('\n').map((l) => l.trim()).filter((l) => l && !had.has(l)).join(' / ');
+}
+
+function markAgent(seg, now, m, host, title, acts, count) {
+  seg.agentInputs ||= {};
+  seg.agentInputs[host] = (seg.agentInputs[host] || 0) + acts;
+  seg.last = now;
+  if (!count) return;
+  seg.agentSamples ||= [];
+  seg.agentVisits ||= [];
+  if (!seg.agentSamples.includes(m)) seg.agentSamples.push(m);
+  seg.agentVisits.push({ min: m, host, title });
+}
+
+// Every other tab: follow the ones an agent is working in (a debugger attached, or activity the person couldn't have
+// made), whether or not the person is at the computer.
+async function agentPass(r, now, { count, skip, driven, away }) {
+  const tabs = (await chrome.tabs.query({})).filter((t) => t.id !== skip && hostOf(t.url) && !excluded(hostOf(t.url), r.exclude));
+  const busyTabs = [];
+  for (const t of tabs.slice(0, PROBE_TABS)) {
+    if (busyTabs.length >= MAX_AGENT_TABS) break;
+    if (driven.has(t.id)) busyTabs.push(t);
+    else if ((await unread(t.id)) > 0) busyTabs.push(t);
+  }
+  for (const tab of busyTabs) {
+    const host = hostOf(tab.url);
+    const page = await read(tab.id, { drain: 'rec' });
+    if (!page) continue;
+    const isDriven = driven.has(tab.id) || Boolean(away);
+    const acts = (page.events || []).map((e) => eventLine(e, isDriven)).filter((l) => !/^(\[Agent\] |\[AI\] )?Opened /.test(l));
+    // Lines in a tab not in front that don't say [bg] came from a tab the person was in moments ago: theirs.
+    const theirs = acts.filter((l) => !/^\[(Agent|AI)\] /.test(l));
+    const agents = acts.length - theirs.length;
+    const seg = r.seg;
+    if (!agents && !isDriven && !seg) continue;
+    const s = newSeg(r, now);
+    if (r.dev) s.dev = true;
+    const m = minuteOf(s, now);
+    const title = (page.title || tab.title || '').slice(0, 120);
+    const key = `${page.url}|${title}`;
+    s.tabs ||= {};
+    const known = s.tabs[tab.id] || {};
+    const room = notesLength(s) < MAX_NOTES;
+    const linesBefore = s.lines.length;
+    const who = agents || isDriven ? '[Agent] ' : '';
+    if (key !== known.key && (agents || isDriven)) {
+      const path = pathOf(page.url);
+      addLine(s, now, `${stamp(m)} ${who}Opened "${title}" ${host}${path === '/' ? '' : path} (in a tab in the background)`);
+      if (page.text && room) addLine(s, now, `${stamp(m)} ${who}Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 400)}`);
+    } else if (page.text && known.text && page.text !== known.text && (agents || isDriven)) {
+      const added = addedText(known.text, page.text);
+      if (added && room) addLine(s, now, `${stamp(m)} ${who}New on the page: ${added.slice(0, 300)}`);
+    }
+    s.tabs[tab.id] = { key, text: (page.text || '').slice(0, 4000) };
+    for (const line of acts) if (notesLength(s) < MAX_NOTES + 4000) addLine(s, now, `${stamp(m)} ${line.slice(0, 200)}`);
+    if (theirs.length) s.inputs[host] = (s.inputs[host] || 0) + theirs.length;
+    if (agents || (isDriven && s.lines.length !== linesBefore)) markAgent(s, now, m, host, title, Math.max(agents, 1), count);
+    if (s.dev && tab.active) await devFrame(s, tab, now, s.lines.length !== linesBefore);
+  }
 }
 
 // Dev mode: a picture of the tab for the session's film strip (kept in this browser only).
@@ -211,7 +351,7 @@ function linesOf(seg, t) {
 async function close(r) {
   const seg = r.seg;
   r.seg = null;
-  if (!seg || seg.samples.length < 2) return; // under a minute of activity
+  if (!seg || seg.samples.length + (seg.agentSamples || []).length < 2) return; // under a minute of activity
   r.pending.push(seg);
   r.pending = r.pending.slice(-6);
 }
@@ -243,6 +383,8 @@ async function derivePending(r) {
       estimate_min: t.estimate_min || null,
       confidence: t.confidence ?? null,
       active_seconds: activeSecondsBetween(seg.samples, t.from_min, t.to_min),
+      agent_seconds: activeSecondsBetween(seg.agentSamples || [], t.from_min, t.to_min),
+      method: ['ai', 'assisted', 'manual'].includes(t.method) ? t.method : 'manual',
       sites: t.sites || [],
       started_at: new Date(started).toISOString(),
       ended_at: new Date(Math.min(seg.last, Math.max(started, seg.start + (t.to_min + 0.5) * 60e3))).toISOString(),
@@ -251,7 +393,7 @@ async function derivePending(r) {
       synced: false,
     };
   });
-  if (seg.dev) {
+  {
     await dev.saveSession({
       id: seg.id,
       start: seg.start,
@@ -259,7 +401,8 @@ async function derivePending(r) {
       lines: seg.lines,
       times: seg.times || [],
       derived_by: by,
-      tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, lines: linesOf(seg, derived[i]) })),
+      dev: Boolean(seg.dev),
+      tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, agent_seconds: row.agent_seconds, method: row.method, sites: row.sites, outcome: row.outcome, lines: linesOf(seg, derived[i]) })),
     }).catch(() => {});
   }
   const fresh = await load(); // the session may have moved on while the model worked

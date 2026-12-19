@@ -33,3 +33,6 @@
 .dev-session > *:not(.dev-sum) { margin-left: 12px; margin-right: 12px; }
 .dev-session.open { padding-bottom: 12px; }
 .dev-sum { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; padding: 10px 12px; cursor: pointer; }
+/* Lines an agent did (Claude in Chrome, or the extension's own agent) are marked in text too: "[Agent]". */
+.tx li.agent > span:last-child { font-style: italic; }
+.leg .skill-btn { margin-left: 6px; padding: 1px 8px; font-size: 11px; }

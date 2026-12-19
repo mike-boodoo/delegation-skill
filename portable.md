@@ -67,8 +67,13 @@ browser activity (up to 30 minutes; 5 idle minutes end it early) is written down
 ```
 POST /api/derive   { "timeline": "[+0] Opened \"Q3 plan\" docs.google.com/…\n[+2] Typed in …", "images": [{ "min": 7, "data": "data:image/jpeg;base64,…" }], "minutes": 30 }
   -> { "tasks": [{ "title", "category", "kind": "task"|"browsing", "completed", "outcome", "evidence",
-                   "estimate_min", "confidence", "from_min", "to_min", "sites", "lines" }], "model" }
+                   "estimate_min", "confidence", "from_min", "to_min", "sites", "lines", "method" }], "model" }
+POST /api/skill    { "title": "Filed the March expense report", "transcript": "1. [+0] Opened …", "sites": ["…"] }
+  -> { "name", "description", "instructions", "model" }   (the parts of a SKILL.md)
 ```
+
+Lines an agent did for the person (Claude in Chrome, for example) start with `[Agent]`; `method` says who did each task
+(`ai`, `assisted` or `manual`), and tasks carry `agent_seconds` next to `active_seconds`.
 
 When timeline lines start with a line number (`L7 [+3] Clicked …`), each task also returns `lines`: the line numbers
 of the actions that made it (the extension's dev mode highlights them). It needs a signed-in person. Any recorder can use it, not only

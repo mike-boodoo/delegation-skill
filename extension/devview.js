@@ -9,6 +9,9 @@
 
 import * as dev from './lib/devstore.js';
 import { CATEGORY_LABEL } from './shared/arbitrary.js';
+import { downloadSkill } from './lib/skill.js';
+
+const WHO = { ai: 'done by an agent', assisted: 'with an agent' };
 
 // Validated categorical slots for a dark surface, in fixed order (task 1, 2, …). Each highlight also
 // carries its task number, so color is never the only cue.
@@ -130,7 +133,7 @@ export function mountDev(root, { wide = false, onBack } = {}) {
   function renderSessions() {
     const box = root.querySelector('.dev-sessions');
     if (!ui.sessions.length) {
-      box.innerHTML = '<p class="muted small">None yet. Sessions recorded in dev mode show up here once they’re sorted into tasks.</p>';
+      box.innerHTML = '<p class="muted small">None yet. Recorded sessions show up here once they’re sorted into tasks (pictures only in dev mode).</p>';
       return;
     }
     box.innerHTML = ui.sessions.map((sess) => {
@@ -156,13 +159,14 @@ export function mountDev(root, { wide = false, onBack } = {}) {
   function sessionBody(sess, map, tasks) {
     const browsing = sess.tasks.filter((t) => t.kind !== 'task');
     const legend = tasks.map((t, n) => `<li class="leg" data-task="${n}"><span class="sw" style="--c:${COLORS[n % COLORS.length]}">${n + 1}</span>
-        <span><b>${esc(t.title)}</b><span class="muted small"> · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${t.completed ? 'finished' : 'not finished'} · ${t.lines.length} action${t.lines.length === 1 ? '' : 's'}</span></span></li>`).join('')
+        <span><b>${esc(t.title)}</b><span class="muted small"> · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${t.completed ? 'finished' : 'not finished'}${WHO[t.method] ? ` · ${WHO[t.method]}` : ''} · ${t.lines.length} action${t.lines.length === 1 ? '' : 's'}</span>
+        ${t.lines.length ? `<button class="btn btn-sm btn-ghost skill-btn" data-skill="${n}" title="Download a SKILL.md that teaches Claude to do this again">Make a skill</button>` : ''}</span></li>`).join('')
       + `<li class="leg"><span class="sw arb">–</span><span class="muted small">Arbitrary: actions that weren’t part of a task${browsing.length ? ` (incl. browsing: ${esc(browsing.map((b) => b.title).join('; '))})` : ''}</span></li>`;
     const lines = sess.lines.map((l, i) => {
       const n = map.get(i);
       if (ui.onlyTasks && n == null) return '';
       const c = n == null ? OTHER : COLORS[n % COLORS.length];
-      return `<li class="${n == null ? 'arb' : 'in-task'}" data-line="${i}" style="--c:${c}">
+      return `<li class="${n == null ? 'arb' : 'in-task'}${/^\[\+\d+\] \[(Agent|AI)\]/.test(l) ? ' agent' : ''}" data-line="${i}" style="--c:${c}">
         <time>${sess.times[i] ? esc(clock.format(sess.times[i])) : ''}</time>
         <span class="tag">${n == null ? '' : n + 1}</span><span>${esc(strip(l))}</span></li>`;
     }).join('');
@@ -225,6 +229,22 @@ export function mountDev(root, { wide = false, onBack } = {}) {
       let best = 0;
       frames.forEach((f, i) => Math.abs(f.t - t) < Math.abs(frames[best].t - t) && (best = i));
       show(frames[best], best);
+    }));
+    // A task's lines -> a skill Claude can use to do it again.
+    const { tasks } = lineMap(sess);
+    el.querySelectorAll('[data-skill]').forEach((b) => (b.onclick = async (e) => {
+      e.stopPropagation();
+      const t = tasks[+b.dataset.skill];
+      b.disabled = true;
+      b.textContent = 'Writing…';
+      try {
+        const s = await downloadSkill(t, t.lines.map((i) => sess.lines[i]));
+        b.textContent = s.by === 'local' ? 'Downloaded (written here)' : 'Downloaded';
+      } catch (err) {
+        b.textContent = 'Try again';
+        b.title = err.message;
+      }
+      b.disabled = false;
     }));
     // Hovering a task in the legend picks out its lines.
     el.querySelectorAll('.leg[data-task]').forEach((lg) => {

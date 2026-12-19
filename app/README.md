@@ -203,6 +203,9 @@ It reports work through `/api/observe` with source `extension`, so it shares the
 without an account (tasks are then named on the computer, without the model) and has its own page in the extension (“My velocity”).
 Math in `app/js/arbitrary.js`, server in `api/_lib/derive-core.js`, table `arbitrary_tasks`. Its **dev mode** shows the
 transcript of actions live beside pictures of the tab, and afterwards highlights which actions made each task.
+It also records Claude (Claude in Chrome or any agent) working for the person in any tab, even in the background, marks
+those actions `[Agent]` and says who did each task; any recorded task can be downloaded as a skill for Claude
+(`/api/skill`, `api/_lib/skill-core.js`).
 
 ## Agent to agent: agent cards (A2A)
 

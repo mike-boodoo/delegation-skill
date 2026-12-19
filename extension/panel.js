@@ -62,12 +62,16 @@ async function renderRecCards() {
   for (const card of $$('[data-rec-card]')) {
     let box = $('.rec-body', card);
     if (!box) card.append((box = Object.assign(document.createElement('div'), { className: 'rec-body' })));
-    box.innerHTML = `<div class="small" style="margin:6px 0"><span class="dot ${on ? 'on' : ''}"></span>${on ? 'Recording' : s.on ? 'Paused' : 'Off'}${s.session ? ` · ${s.session.activeMinutes} active min this session` : ''} · ${s.tasks} task${s.tasks === 1 ? '' : 's'} so far</div>
+    box.innerHTML = `<div class="small" style="margin:6px 0"><span class="dot ${on ? 'on' : ''}"></span>${on ? 'Recording' : s.on ? 'Paused' : 'Off'}${s.session ? ` · ${s.session.activeMinutes} active min${s.session.agentMinutes ? `, ${s.session.agentMinutes} by an agent` : ''} this session` : ''} · ${s.tasks} task${s.tasks === 1 ? '' : 's'} so far</div>
       <div class="row">${s.on
         ? `<button class="btn btn-sm" data-r="${s.paused ? 'resume' : 'pause'}">${s.paused ? 'Resume' : 'Pause'}</button><button class="btn btn-sm btn-ghost" data-r="off">Turn off</button>`
         : '<button class="btn btn-sm btn-primary" data-r="on">Turn on recording</button>'}
         <button class="btn btn-sm btn-ghost" data-r="profile">My velocity ↗</button>
-        <button class="btn btn-sm btn-ghost" data-r="dev" title="See each action and which ones made tasks">Dev view${s.dev ? ' ●' : ''}</button></div>`;
+        <button class="btn btn-sm btn-ghost" data-r="dev" title="See each action and which ones made tasks">Dev view${s.dev ? ' ●' : ''}</button></div>
+      ${s.on ? `<div class="row" style="margin-top:6px">
+        <button class="btn btn-sm btn-ghost" data-r="refresh" title="Put the recorder in every open tab and look again">Refresh recorder</button>
+        ${s.agents ? '<span class="muted small">Sees Claude working in any tab ✓</span>' : '<button class="btn btn-sm btn-ghost" data-r="agents" title="Lets the recorder see which tabs Claude in Chrome (or another agent) is driving, even in the background">Record Claude in the background</button>'}
+      </div>` : ''}<p class="muted small rec-note" hidden></p>`;
     $$('[data-r]', box).forEach((b) => (b.onclick = () => recAction(b.dataset.r)));
   }
 }
@@ -75,7 +79,18 @@ async function renderRecCards() {
 async function recAction(act) {
   if (act === 'profile') return chrome.tabs.create({ url: chrome.runtime.getURL('profile.html') });
   if (act === 'dev') return showDev();
-  if (act === 'on' && !confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers) with an occasional picture of the tab, and sent to the site’s model to name your tasks. The notes are dropped after that. You can pause, exclude sites or turn it off any time on the velocity page.')) return;
+  if (act === 'refresh' || act === 'agents') {
+    // Asking for the permission has to happen right on the click.
+    if (act === 'agents' && !(await chrome.permissions.request({ permissions: ['debugger'] }).catch(() => false))) return;
+    const r = await chrome.runtime.sendMessage({ type: 'rec-refresh' }).catch(() => null);
+    await renderRecCards();
+    for (const n of $$('.rec-note')) {
+      n.hidden = !r;
+      n.textContent = r ? `Recorder refreshed in ${r.pages} open tab${r.pages === 1 ? '' : 's'}.${r.agents ? ' Agents working in any tab, even in the background or while you’re away, are recorded and marked as theirs.' : ''}` : '';
+    }
+    return;
+  }
+  if (act === 'on' && !confirm('Record what you do in Chrome to measure your velocity?\n\nPages, clicks and typing are noted (never passwords or card numbers), including what an agent like Claude does for you in any tab, with an occasional picture of the tab, and sent to the site’s model to name your tasks. Pictures are dropped after that; the transcripts of your last 8 sessions stay in this browser so you can turn a task into a skill. You can pause, exclude sites or turn it off any time on the velocity page.')) return;
   await chrome.runtime.sendMessage({ type: 'rec-set', ...(act === 'on' ? { on: true, paused: false } : act === 'off' ? { on: false } : { paused: act === 'pause' }) });
   renderRecCards();
 }

@@ -20,13 +20,16 @@ const RECHECK_IDLE_MS = 90000;
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
+// On install, update and start: the alarms, and the recorder back in every open tab if it's on.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('poll', { periodInMinutes: 1 });
   chrome.alarms.create('watch', { periodInMinutes: 0.5 });
+  rec.recording().then((on) => on && rec.refresh()).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create('poll', { periodInMinutes: 1 });
   chrome.alarms.create('watch', { periodInMinutes: 0.5 });
+  rec.recording().then((on) => on && rec.refresh()).catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
@@ -63,6 +66,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg.type === 'rec-set') return rec.configure(msg).then(async (st) => (await setBadge(), st));
     if (msg.type === 'rec-note') return rec.note().then(() => true);
     if (msg.type === 'rec-tick') return rec.tick().then(rec.status);
+    if (msg.type === 'rec-refresh') return rec.refresh();
     if (msg.type === 'rec-flush') return rec.tick({ flush: true }).then(rec.status);
     if (msg.type === 'arb-remove') return rec.setRemoved(msg.id, msg.removed !== false);
     if (msg.type === 'arb-sync') return rec.sync();

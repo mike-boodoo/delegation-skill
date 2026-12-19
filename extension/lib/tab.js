@@ -1,9 +1,8 @@
 // Reading and acting on the person's real tabs.
 //
 // pageRead and pageAct run inside the page (chrome.scripting, the extension's isolated world),
-// so each must be self-contained. pageRead installs an activity log on first use: clicks,
-// typing, changes, form submits and navigation, with private fields (passwords, cards, codes)
-// never recorded. Actions by the AI agent are marked [AI] in that log.
+// so each must be self-contained. The activity log they read is lib/logger.js, injected before
+// every read (it installs itself once per page). Actions by the AI agent are marked [AI] there.
 
 function pageRead({ elements = false, drain = true } = {}) {
   const SECRET = /pass|pwd|card|cvc|cvv|ccnum|cc-|one-time|otp|ssn|security.?code|pin\b/i;
@@ -14,37 +13,12 @@ function pageRead({ elements = false, drain = true } = {}) {
     const t = (lab || el.getAttribute?.('aria-label') || el.getAttribute?.('placeholder') || el.innerText || el.value || el.name || el.id || el.tagName || '').toString().trim().replace(/\s+/g, ' ');
     return `${(el.tagName || 'element').toLowerCase()} "${t.slice(0, 60)}"`;
   };
-  if (!window.__dcRec) {
-    window.__dcRec = true;
-    window.__dcLog = []; // [seq, line]; each reader (task watcher, recorder) keeps its own place
-    window.__dcSeq = 0;
-    window.__dcAt = {};
-    const log = (line) => {
-      window.__dcLog.push([++window.__dcSeq, `${new Date().toLocaleTimeString()} ${window.__dcAgent ? '[AI] ' : ''}${line}`]);
-      if (window.__dcLog.length > 200) window.__dcLog.shift();
-    };
-    addEventListener('click', (e) => log(`Clicked ${label(e.target.closest?.('a,button,[role],input,label,summary') || e.target)}`), true);
-    addEventListener('change', (e) => {
-      const el = e.target;
-      if (!el.tagName) return;
-      log(secret(el) ? `Filled in ${label(el)} (private)` : `Set ${label(el)} to "${String(el.value ?? '').slice(0, 80)}"`);
-    }, true);
-    addEventListener('input', (e) => {
-      const el = e.target;
-      if (!el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
-      if (secret(el)) return;
-      clearTimeout(el.__dcT);
-      el.__dcT = setTimeout(() => log(`Typed in ${label(el)}: "${(el.isContentEditable ? el.innerText : el.value || '').slice(-80)}"`), 1500);
-    }, true);
-    addEventListener('submit', (e) => log(`Submitted form ${label(e.target)}`), true);
-    log(`Opened ${location.href}`);
-  }
   let events = [];
   if (drain) {
     const key = drain === true ? 'watch' : String(drain);
     const from = window.__dcAt[key] || 0;
-    events = window.__dcLog.filter(([n]) => n > from).map(([, line]) => line);
-    window.__dcAt[key] = window.__dcSeq;
+    events = (window.__dcLog || []).filter(([n]) => n > from).map(([, line]) => line);
+    if (window.__dcAt) window.__dcAt[key] = window.__dcSeq;
   }
   const fields = [...document.querySelectorAll('input:not([type=hidden]),textarea,select')].slice(0, 40)
     .filter((el) => el.value && !secret(el) && !/^(button|submit|reset|checkbox|radio)$/.test(el.type)).map((el) => `${label(el)} = "${String(el.value).slice(0, 120)}"`);
@@ -143,10 +117,31 @@ export async function read(tabId, opts = {}) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !readable(tab.url)) return null;
   try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/logger.js'] });
     const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: pageRead, args: [opts] });
     return res?.result || null;
   } catch {
     return null; // pages Chrome doesn't let extensions read (the Web Store, other extensions…)
+  }
+}
+
+// Puts the activity log in a page that was open before recording started (or before an update). True if it could.
+export async function installLogger(tabId) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/logger.js'] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// How many log lines a reader hasn't seen yet, without reading the page; -1 if the page has no log or can't be read.
+export async function unread(tabId, reader = 'rec') {
+  try {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: (k) => (window.__dcRec ? window.__dcSeq - (window.__dcAt[k] || 0) : -1), args: [reader] });
+    return res?.result ?? -1;
+  } catch {
+    return -1;
   }
 }
 

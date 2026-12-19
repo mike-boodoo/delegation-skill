@@ -11,5 +11,6 @@
   "side_panel": { "default_path": "sidepanel.html" },
   "background": { "service_worker": "background.js", "type": "module" },
   "permissions": ["sidePanel", "storage", "tabs", "scripting", "alarms", "notifications", "identity", "idle", "unlimitedStorage"],
+  "optional_permissions": ["debugger"],
   "host_permissions": ["<all_urls>"]
 }

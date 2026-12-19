@@ -40,7 +40,8 @@ export const counts = (t) =>
 
 export function creditMinutes(t) {
   if (!counts(t)) return 0;
-  const active = (t.active_seconds || 0) / 60;
+  // Time an agent worked for the person counts like their own: delegating to it got the result.
+  const active = ((t.active_seconds || 0) + (t.agent_seconds || 0)) / 60;
   if (t.estimate_min) return active ? Math.min(t.estimate_min, Math.max(2 * active, 1)) : t.estimate_min;
   return active;
 }
@@ -110,33 +111,42 @@ const HOST_CATEGORY = [
 ];
 const categoryOf = (host) => (HOST_CATEGORY.find(([re]) => re.test(host)) || [, 'other'])[1];
 
-// segment: { started_at, samples: [minute, …], visits: [{ min, host, title }], inputs: { host: n } }
+// segment: { samples: [minute, …], visits: [{ min, host, title }], inputs: { host: n },
+//            agentSamples, agentVisits, agentInputs: the same for an agent working for the person }
+// One task per site; `method` says who did it: 'ai' (only an agent), 'assisted' (both), 'manual'.
 export function heuristicTasks(seg) {
   const byHost = {};
-  for (const v of seg.visits || []) {
+  const add = (v) => {
     const h = (byHost[v.host] ||= { host: v.host, from: v.min, to: v.min, titles: {} });
     h.from = Math.min(h.from, v.min);
     h.to = Math.max(h.to, v.min);
     if (v.title) h.titles[v.title] = (h.titles[v.title] || 0) + 1;
-  }
+  };
+  (seg.visits || []).forEach(add);
+  (seg.agentVisits || []).forEach(add);
   return Object.values(byHost)
     .map((h) => {
       const title = Object.entries(h.titles).sort((a, b) => b[1] - a[1])[0]?.[0] || h.host;
-      const inputs = seg.inputs?.[h.host] || 0;
+      const mine = seg.inputs?.[h.host] || 0;
+      const agent = seg.agentInputs?.[h.host] || 0;
+      const inputs = mine + agent;
       const category = categoryOf(h.host);
-      const made = inputs >= 3 && category !== 'personal';
+      const made = inputs >= 3 && (category !== 'personal' || agent > 0);
+      const method = agent && mine ? 'assisted' : agent ? 'ai' : 'manual';
+      const who = method === 'ai' ? 'An agent worked on' : method === 'assisted' ? 'Worked with an agent on' : 'Worked on';
       return {
-        title: `${made ? 'Worked on' : 'Read'} ${title.slice(0, 80)}${title.includes(h.host) ? '' : ` (${h.host})`}`,
+        title: `${made ? who : 'Read'} ${title.slice(0, 80)}${title.includes(h.host) ? '' : ` (${h.host})`}`,
         category,
         kind: made ? 'task' : 'browsing',
         completed: made,
-        outcome: made ? `${inputs} edits or actions on ${h.host}` : null,
+        outcome: made ? `${inputs} edits or actions on ${h.host}${agent ? ` (${agent} by an agent)` : ''}` : null,
         estimate_min: null,
         confidence: null,
         from_min: h.from,
         to_min: h.to,
         sites: [h.host],
+        method,
       };
     })
-    .filter((t) => activeSecondsBetween(seg.samples || [], t.from_min, t.to_min) >= 60);
+    .filter((t) => activeSecondsBetween(seg.samples || [], t.from_min, t.to_min) + activeSecondsBetween(seg.agentSamples || [], t.from_min, t.to_min) >= 60);
 }

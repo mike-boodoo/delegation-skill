@@ -14,10 +14,27 @@ app's built-in one. Same account, tasks, memory and velocity as the app (see [`p
 use, the recorder notes the tab in front (pages, clicks and typing, never private fields; what changed in the page text;
 every few minutes a small picture of the tab). Each stretch of work, up to 30 minutes, goes to `/api/derive`, which
 names the tasks it shows (when signed in); signed out, or without a model on the site, one task per site is made
-from the notes. The notes are then
-dropped and only the tasks kept: in this browser, and with the account when signed in (`arbitrary_tasks`). The
+from the notes. Pictures are then dropped; the tasks are kept in this browser, and with the account when signed in
+(`arbitrary_tasks`). The transcripts of the last 8 sessions stay in this browser only, for skills (below). The
 **My velocity** page (`profile.html`) shows arbitrary velocity, weekly credited hours, where the time went, and every
 task, with a way to remove wrong ones, exclude sites, pause or turn recording off. The badge shows REC while recording.
+
+**Claude working for you** (Claude in Chrome, or any agent that drives your tabs) is recorded too, even in a tab in the
+background, while you're away from the keyboard, or while you're in another app. While recording is on, every page gets
+the activity log from the start (`lib/logger.js`, registered as a content script). Each look also follows the tabs where
+something happened that you couldn't have done (a tab not in front, a page without focus, nobody at the keyboard), and
+with **Record Claude in the background** (the optional `debugger` permission, used only to list which tabs a debugger is
+attached to, never to attach) every tab Claude in Chrome drives. Those actions are marked `[Agent]`; the model says who
+did each task (`method`: `ai`, `assisted` or `manual`), and the agent's time (`agent_seconds`) counts toward the
+task's credit like your own: getting it done through Claude is still your output. **Refresh recorder** puts the log into
+every tab that was open before recording started (or before the extension was updated) and looks again; it also runs on
+its own when Chrome starts and after an update.
+
+**Make a skill:** any task on the My velocity page or in the dev view can become an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview):
+a zip with `<name>/SKILL.md` (inputs, steps by label, how to check it's done) that you can add to Claude (Settings →
+Capabilities → Skills, or `~/.claude/skills/` for Claude Code) so Claude can do it again. Signed in, the site's model
+writes it (`/api/skill`) and turns names, amounts and other typed text into inputs; otherwise it's written on your
+computer from the recorded steps, with repeated steps written once.
 
 **Dev mode** (side panel → Dev view, or `dev.html` full width): while recording, it transcribes each action beside
 a picture of the tab, live (every few seconds while the view is open). When a session is sorted into tasks, the
