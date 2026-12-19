@@ -21,13 +21,17 @@ const q = (s, n) => `“${short(s, n)}”`;
 
 // The verb a button's label stands for, and how it joins its object ("Added X to the list").
 const VERBS = [
+  [/^mark(ed)? as read/, 'Marked as read', 'in'], [/^mark(ed)? as unread/, 'Marked as unread', 'in'], [/^archive/, 'Archived', 'in'],
+  [/^(move|move to)\b/, 'Moved', 'in'], [/^(label|labels|tag)\b/, 'Labeled', 'in'], [/^snooze/, 'Snoozed', 'in'],
+  [/^(report spam|spam|mark as spam)/, 'Reported as spam', 'in'], [/^(select all|check all)/, 'Selected everything', 'in'],
   [/^(add|\+)/, 'Added', 'to'], [/^(create|new|make)/, 'Created', 'in'], [/^save/, 'Saved', 'in'],
   [/^(send|reply|respond)/, 'Sent', 'on'], [/^(post|publish|tweet|share)/, 'Posted', 'on'], [/^comment/, 'Commented', 'on'],
   [/^(search|find|go\b|look up)/, 'Searched for', 'on'], [/^(delete|remove|trash|discard)/, 'Deleted', 'from'],
   [/^(edit|update|change|rename)/, 'Updated', 'on'], [/^(buy|checkout|check out|order|place order|pay|purchase)/, 'Ordered', 'on'],
   [/^(book|reserve)/, 'Booked', 'on'], [/^(sign in|log in|login|continue with)/, 'Signed in to', ''],
   [/^(sign up|register|create account|join)/, 'Signed up on', ''], [/^upload/, 'Uploaded', 'to'], [/^download/, 'Downloaded', 'from'],
-  [/^(approve|accept|confirm|ok\b|yes|agree|done|complete|finish|mark)/, 'Confirmed', 'on'], [/^(cancel|close|dismiss|no\b|skip)/, 'Dismissed', 'on'],
+  [/^(mark(ed)? (as )?(done|complete)|done|complete|finish|resolve|close issue)/, 'Marked as done', 'in'],
+  [/^(approve|accept|confirm|ok\b|yes|agree|mark)/, 'Confirmed', 'on'], [/^(cancel|close|dismiss|no\b|skip)/, 'Dismissed', 'on'],
   [/^(next|continue|proceed)/, 'Moved on', 'in'], [/^(back|previous)/, 'Went back', 'in'], [/^(like|star|favou?rite|upvote|heart)/, 'Liked', 'on'],
   [/^(follow|subscribe)/, 'Followed', 'on'], [/^invite/, 'Invited', 'to'], [/^assign/, 'Assigned', 'on'], [/^(schedule|set up)/, 'Scheduled', 'on'],
   [/^apply/, 'Applied', 'on'], [/^(run|start|play|launch)/, 'Ran', 'on'], [/^merge/, 'Merged', 'on'], [/^commit/, 'Committed', 'to'],
@@ -42,10 +46,32 @@ const verbOf = (labelText) => {
 // What Enter in a field means, from the field's name.
 const enterVerb = (field) => (/search|query|find|filter|look|where|destination|location|address|from\b|to\?/i.test(field) ? 'Looked up' : /message|reply|comment|chat|tweet|post|prompt|ask|write/i.test(field) ? 'Sent' : 'Entered');
 
+// "Marked as done" + "the email X" -> "Marked the email X as done".
+const say = (verb, obj, agent) => {
+  const m = /^(Marked|Reported) as (.+)$/.exec(verb);
+  const text = m ? `${m[1]} ${obj} as ${m[2]}` : `${verb} ${obj}`;
+  return agent ? `Agent ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
+};
+
+// What the ticked rows are, from the list and the page: emails in an inbox, tasks in a to-do list…
+const NOUNS = [
+  [/inbox|mail|message|conversation|thread|outlook|unread|spam|starred/i, 'email', 'emails', 'Selected'],
+  [/to-?do|task|checklist|reminder|action items|backlog|issues?|follow-?ups?/i, 'task', 'tasks', 'Checked off'],
+  [/notification|alert/i, 'notification', 'notifications', 'Selected'],
+  [/file|drive|folder|document|photo/i, 'file', 'files', 'Selected'],
+  [/order|cart|product/i, 'item', 'items', 'Selected'],
+];
+const nounFor = (...hints) => {
+  // The list's own name first ("Follow-ups" in a mailbox are tasks if named so), then the page's.
+  let hit;
+  for (const h of hints) if (!hit) hit = NOUNS.find(([re]) => re.test(h || ''));
+  return hit ? { one: hit[1], many: hit[2], verb: hit[3] } : { one: 'item', many: 'items', verb: 'Checked' };
+};
+
 // "tag "label"[ in "ctx"]" -> { tag, label, ctx }
 const target = (s) => {
-  const m = /^(\w+) "(.*?)"(?: in "(.*?)")?/.exec(s || '');
-  return m ? { tag: m[1], label: m[2], ctx: m[3] || '' } : { tag: '', label: String(s || ''), ctx: '' };
+  const m = /^(\w+) "(.*?)"(?: in "(.*?)")?(?: \(list "(.*?)"\))?/.exec(s || '');
+  return m ? { tag: m[1], label: m[2], ctx: m[3] || '', list: m[4] || '' } : { tag: '', label: String(s || ''), ctx: '', list: '' };
 };
 
 // lines: the recorder's lines ("[+3] [Agent] Clicked …"). Returns [{ text, lines: [i…], agent }].
@@ -77,6 +103,16 @@ export function figurative(lines) {
   };
   // A button or Enter that sends what was typed.
   const act = (st, v, labelText, ctx, i, agent) => {
+    // A button right after ticking rows acts on those rows: "Archived the 3 selected emails in Inbox".
+    const sel = st.sel;
+    st.sel = null;
+    if (sel && !st.pending.size && sel.action === out.at(-1) && sel.on && v.verb !== 'Submitted') {
+      sel.action.lines.push(i);
+      const n = sel.items.length;
+      const obj = n === 1 ? `the ${sel.noun.one} ${q(sel.items[0], 8)}` : `${n} ${sel.noun.many}`;
+      sel.action.text = clampWords(`${say(v.verb, obj, agent)} in ${short(sel.list, 5)}${n > 1 ? `: ${sel.items.slice(0, 3).map((x) => q(x, 4)).join(', ')}${n > 3 ? '…' : ''}` : ''}`);
+      return sel.action;
+    }
     const vals = [...st.pending.values()];
     const idx = [...vals.flatMap((x) => x.lines), i];
     const shown = vals.filter((x) => x.value != null).map((x) => x.value);
@@ -124,6 +160,32 @@ export function figurative(lines) {
       return;
     }
     if (/^Filled in: /.test(l)) return;
+    // Ticking rows in a list (or older recordings' "Set input to "on"").
+    const legacy = /^Set (\w+) "(.*?)"(?: in "(.*?)")? to "(on|off)"$/.exec(l);
+    if ((m = /^(Checked|Unchecked|Turned on|Turned off|Chose) (checkbox|switch|radio) "(.*?)" in "(.*?)"$/.exec(l)) || legacy) {
+      const [kindVerb, kind, item, list] = legacy ? [legacy[4] === 'on' ? 'Checked' : 'Unchecked', 'checkbox', legacy[3] || legacy[2] || 'an item', pageName(st)] : [m[1], m[2], m[3], m[4] || pageName(st)];
+      flush(st, agent);
+      if (kind !== 'checkbox') {
+        emit(st, `${kindVerb} ${q(item, 6)} in ${short(list, 5)}`, [i], agent);
+        return;
+      }
+      const noun = nounFor(list, st.page?.title, st.page?.host);
+      const on = kindVerb === 'Checked';
+      const sel = st.sel;
+      if (sel && sel.action === out.at(-1) && sel.list === list && sel.on === on) {
+        sel.items.push(item);
+        sel.action.lines.push(i);
+      } else {
+        st.sel = { items: [item], list, noun, on, action: emit(st, 'x', [i], agent) };
+      }
+      const cur = st.sel;
+      const n = cur.items.length;
+      const verb = on ? noun.verb : noun.verb === 'Checked off' ? 'Unchecked' : 'Deselected';
+      const named = n === 1 && cur.items[0] !== 'an item' ? `the ${noun.one} ${q(cur.items[0], 8)}` : n === 1 ? `${/^[aeiou]/.test(noun.one) ? 'an' : 'a'} ${noun.one}` : `${n} ${noun.many}`;
+      const list3 = n > 1 ? `: ${cur.items.slice(0, 3).map((x) => q(x, 4)).join(', ')}${n > 3 ? '…' : ''}` : '';
+      cur.action.text = clampWords(`${agent ? `Agent ${verb.toLowerCase()}` : verb} ${named} in ${short(list, 5)}${list3}`);
+      return;
+    }
     if ((m = /^(?:Typed in|Set) (.+?)(?::| to) "(.*)"$/.exec(l))) {
       const t = target(m[1]);
       const key = t.label + '|' + t.ctx;
@@ -180,6 +242,22 @@ export function figurative(lines) {
     if ((m = /^Clicked (.+?)(?: -> (\S+))?$/.exec(l))) {
       const t = target(m[1]);
       const v = verbOf(t.label);
+      // A row of a list: an email in the inbox, a task in a to-do list.
+      if (t.list && !st.pending.size) {
+        const noun = nounFor(t.list, st.page?.title, st.page?.host);
+        const item = q(t.ctx || t.label, 8);
+        if (v && !(st.sel && st.sel.action === out.at(-1))) {
+          st.sel = null;
+          out.push({ text: clampWords(`${say(v.verb, `the ${noun.one} ${item}`, agent)} ${!v.prep || v.prep === 'on' ? 'in' : v.prep} ${short(t.list, 5)}`), lines: [i], agent });
+          return;
+        }
+        if (!v) {
+          flush(st, agent);
+          emit(st, `Opened the ${noun.one} ${item} in ${short(t.list, 5)}`, [i], agent);
+          st.linkAt = out.length - 1;
+          return;
+        }
+      }
       if (t.tag === 'a' && !v) {
         flush(st, agent);
         emit(st, `Followed ${q(t.label, 6)} from ${pageName(st)}`, [i], agent);
