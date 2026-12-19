@@ -1,11 +1,12 @@
 // Recorded work -> an Agent Skill (a folder with SKILL.md) that Claude can use to do it again.
 //
 // With an account and a model on the site, /api/skill writes it (api/_lib/skill-core.js). Otherwise it is written
-// here from the transcript: the steps as recorded, with typed text turned into inputs. Either way the person gets a
+// here from the transcript: the kind of task, for any site of that kind, with the item and typed text as inputs. Either way the person gets a
 // zip with <name>/SKILL.md, the shape Claude's skill upload (Settings → Capabilities → Skills) and Claude Code
 // (~/.claude/skills/) take.
 
 import { api } from './api.js';
+import { ref, verbOf } from '../shared/actions.js';
 
 export const skillName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63).replace(/-+$/, '') || 'recorded-task';
 const yaml = (s) => JSON.stringify(String(s).replace(/\s+/g, ' ').trim()); // a JSON string is a valid YAML scalar
@@ -26,50 +27,129 @@ export async function buildSkill(task, lines) {
   return { name: skillName(skill.name), md, by };
 }
 
-// Without a model: the recorded steps, cleaned up, with what was typed turned into inputs.
+// Without a model: the kind of task the recording is one run of, written for any site of that kind. The specific
+// item acted on (a job, an email) and every value typed or chosen become inputs; steps say what to look for by its
+// purpose and label, with the recorded site only as the example.
 export function localSkill(task, lines) {
   const inputs = [];
   const steps = [];
-  let last = '';
-  for (const raw of lines) {
-    let l = raw.replace(/^\[\+\d+\]\s*/, '').replace(/^\[(Agent|AI)\]\s*/, '');
-    if (/^(Page text|New on the page):/.test(l)) continue;
-    const open = /^Opened "(.*)" (\S+)/.exec(l);
-    if (open) l = `Open ${open[2].replace(/ \(.*$/, '')}${open[1] ? ` (“${open[1]}”)` : ''}`;
-    const typed = /^Typed in (\w+) "(.*?)": "(.*)"$/.exec(l) || /^Set (\w+) "(.*?)" to "(.*)"$/.exec(l);
-    if (typed) {
-      const field = typed[2] || typed[1];
-      const key = `<${skillName(field) || `input-${inputs.length + 1}`}>`;
-      if (!inputs.some((x) => x.key === key)) inputs.push({ key, field, example: typed[3] });
-      l = `Enter ${key} in the “${field}” ${typed[1]}`;
+  const done = [];
+  const sites = [];
+  let item = null; // the kind of thing acted on, and where it was listed
+  let main = null; // the control that did the task ("Easy Apply" -> apply)
+  const addInput = (key, what, example) => {
+    if (!inputs.some((x) => x.key === key)) inputs.push({ key, what, example });
+    return key;
+  };
+  let repeats = 1; // the same item steps again (another job, another email): written once, done for each
+  let again = false;
+  const push = (s) => {
+    if (!s || steps.at(-1) === s) return;
+    if (/^Find <item>/.test(s) && steps.includes(s)) {
+      repeats++;
+      again = true;
+      return;
     }
-    l = l.replace(/^Clicked (\w+) "(.*)"$/, 'Click the “$2” $1').replace(/^Submitted form .*$/, 'Submit the form');
-    if (/^Filled in:/.test(l) || l === last) continue;
-    if (/^Open /.test(l) && steps.includes(l)) continue; // back on a page already opened
-    steps.push(l);
-    last = l;
+    if (again && !/^Open the site/.test(s)) return;
+    again = false;
+    steps.push(s);
+  };
+  for (const raw of lines) {
+    const l = raw.replace(/^\[\+\d+\]\s*/, '').replace(/^\[(Agent|AI)\]\s*/, '');
+    let m;
+    if (/^(Page text|New on the page|Filled in):/.test(l)) continue;
+    if ((m = /^(?:Opened|Back to) "(.*?)" (\S+)/.exec(l))) {
+      const host = m[2].replace(/\/.*$/, '').replace(/^www\./, '');
+      if (!sites.includes(host)) {
+        sites.push(host);
+        push(`Open the site or page where this is done (last time: “${m[1]}” on ${host}). Sign in first if it asks.`);
+      }
+      continue;
+    }
+    if ((m = /^Result: (.*)$/.exec(l))) {
+      for (const part of m[1].split(/;\s*/)) {
+        let x;
+        const d = (x = /^removed (\d+) ([\w ]+?) from [\w ]+? "(.*?)"/.exec(part)) ? `The ${x[1] === '1' ? x[2].replace(/s$/, '') : x[2]} acted on leave “${x[3]}”`
+          : (x = /^updated [\w ]+? ".*?"(?: in [\w ]+? ".*?")?: now shows "(.*?)"/.exec(part)) ? `The item now shows “${x[1]}” (or the site’s word for it)`
+          : (x = /^added \d+ [\w ]+? to [\w ]+? "(.*?)"/.exec(part)) ? `The new entry shows in “${x[1]}”`
+          : null;
+        if (d && !done.includes(d)) done.push(d);
+      }
+      continue;
+    }
+    const tick = /^(Checked|Unchecked|Turned on|Turned off|Chose) (.+)$/.exec(l);
+    if (tick) {
+      const r = ref(tick[2]);
+      if (r.item) {
+        item ||= { place: r.place || r.form };
+        addInput('<items>', `which ${r.place ? `entries in “${r.place}”` : 'items'} to act on`, r.item);
+        push(`In the list${r.place ? ` (last time “${r.place}”)` : ''}, tick the checkbox on each of <items>.`);
+      } else push(`${tick[1].replace(/ed$/, '')} “${r.name}”${r.place ? ` in ${r.place}` : ''}.`);
+      continue;
+    }
+    if ((m = /^(?:Typed in|Set) (.+?)(?:: | to )"(.*)"$/.exec(l))) {
+      const r = ref(m[1]);
+      const field = r.name || r.role || 'field';
+      const key = addInput(`<${skillName(field) || `input-${inputs.length + 1}`}>`, `what goes in “${field}”`, m[2]);
+      push(`${/combobox|listbox|select/.test(r.role) ? 'Choose' : 'Enter'} ${key} in the field labelled “${field}” or similar${r.form ? ' in the form' : ''}.`);
+      continue;
+    }
+    if ((m = /^Filled in (.+?) \(private\)$/.exec(l))) {
+      const r = ref(m[1]);
+      push(`Ask the person to fill in “${r.name || 'the private field'}” themselves; never guess it.`);
+      continue;
+    }
+    if ((m = /^Pressed Enter in (.+)$/.exec(l))) {
+      push('Press Enter to send it.');
+      continue;
+    }
+    if (/^Submitted /.test(l)) {
+      if (!/^Submit|send the form|Press Enter/.test(steps.at(-1) || '')) push('Submit the form.');
+      continue;
+    }
+    if ((m = /^Clicked (.+?)(?: -> \S+)?$/.exec(l))) {
+      const r = ref(m[1]);
+      const v = verbOf(r.name);
+      if (/^(textbox|searchbox|combobox|input)$/.test(r.role)) continue;
+      if (v && !/^(Dismissed|Moved on|Went back|Opened|Confirmed|Submitted|Sent)$/.test(v.verb)) main ||= { ...v, place: r.place || item?.place || '' };
+      if (r.item) {
+        item ||= { place: r.place };
+        addInput('<item>', `which ${r.place ? `entry in “${r.place}”` : 'item'} to act on`, r.item);
+        push(`Find <item>${r.place ? ` in the list (last time “${r.place}”)` : ''} and use its “${r.name}” ${r.role || 'button'} (the label differs between sites).`);
+      } else if (r.form) push(`Use the “${r.name}” ${r.role || 'button'} to send the form.`);
+      else push(`Use the “${r.name}” ${r.role || 'button'}${r.place ? ` in ${r.place}` : ''}.`);
+    }
   }
-  // The same few steps over and over (one per item): write them once, and say to repeat them.
-  const loop = repeated(steps);
-  if (loop) steps.splice(loop.at, steps.length - loop.at, ...loop.block, `Repeat steps ${loop.at + 1}–${loop.at + loop.block.length} for each item (${loop.times} last time).`);
-  const title = String(task.title || 'Recorded task').replace(/^(An agent worked on|Worked with an agent on|Worked on) /, '');
-  const sites = (task.sites || []).join(', ');
+  if (repeats > 1) {
+    const at = steps.findIndex((x) => /^Find <item>/.test(x));
+    steps.push(`Repeat steps ${at + 1}–${steps.length} for each <item> (${repeats} last time).`);
+    inputs.find((x) => x.key === '<item>').what += ' (one or more)';
+  }
+  const loop = repeats > 1 ? null : repeated(steps);
+  if (loop) steps.splice(loop.at, steps.length - loop.at, ...loop.block, `Repeat steps ${loop.at + 1}–${loop.at + loop.block.length} for each one (${loop.times} last time).`);
+  // The kind of task: the control's verb and the kind of place ("Easy Apply" in "Jobs…" -> apply-to-jobs).
+  const STOP = /^(you|your|may|be|in|the|a|an|of|for|to|my|all|new|recent|interested|recommended|suggested|top)$/;
+  const placeWord = (main?.place || item?.place || '').toLowerCase().split(/[^a-z]+/).find((w) => w.length > 2 && !STOP.test(w)) || '';
+  const title = String(task.title || 'Recorded task').replace(/^(An agent worked on|Worked with an agent on|Worked on) /, '').replace(/[“"][^”"]*[”"]/g, '').replace(/\s+/g, ' ').trim();
+  const name = main ? skillName([main.word, main.obj || (placeWord ? main.prep : ''), placeWord].filter(Boolean).join(' ')) : skillName(title.split(/\s+(?:on|at|in|from)\s+/)[0]);
+  const kind = name.replace(/-/g, ' ');
   return {
-    name: skillName(title),
-    description: `Repeats a task done before in the browser${sites ? ` on ${sites}` : ''}: “${title}”, following the steps recorded then. Use when asked to do this again or something like it.`,
+    name,
+    description: `Does “${kind}” in a web browser on any site that offers it, not only the one recorded (${sites.join(', ') || 'one site'}). Use when asked to ${kind} or do something like it, here or on a similar site.`,
     instructions: [
-      `Goal: ${title}${task.outcome ? ` (last time: ${task.outcome})` : ''}.`,
+      `Goal: ${kind}, on whichever site the person names or uses for this.`,
       '',
       '## Inputs',
-      inputs.length ? inputs.map((x) => `- ${x.key}: what goes in “${x.field}”. Ask the person if you weren’t given it.`).join('\n') : '- None recorded. Ask the person for anything the steps need.',
+      inputs.length ? inputs.map((x) => `- ${x.key}: ${x.what}. Ask the person if you weren’t given it.`).join('\n') : '- None recorded. Ask the person for anything the steps need.',
       '',
       '## Steps',
       steps.slice(0, 60).map((s, i) => `${i + 1}. ${s}`).join('\n') || '1. Open the site and do the task as asked.',
       '',
       '## Done when',
-      task.outcome ? `- ${task.outcome}` : '- The page shows the result was saved, sent or submitted.',
+      done.length ? done.map((d) => `- ${d}.`).join('\n') : task.outcome ? `- ${task.outcome}` : '- The page shows the result was saved, sent or submitted.',
       '',
-      'These steps were recorded from one run. Find buttons and fields by their labels; the page may have changed since.',
+      '## Example',
+      `Recorded once${sites.length ? ` on ${sites.join(', ')}` : ''}: ${title}. Other sites name things differently: find buttons and fields by what they do, not by the exact labels above.`,
     ].join('\n'),
   };
 }

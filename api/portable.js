@@ -20,6 +20,7 @@
 //      screen). The judge reads it, the shared completion rule (app/js/completion.js) reads the
 //      task's saved trace, and the task is updated as the person: progress, then completed.
 // POST /api/derive { timeline, images?, minutes } -> { tasks, model }  (arbitrary velocity; see app/js/arbitrary.js)
+// POST /api/narrate { lines: [{n,text}], context?, image? } -> { page, actions, model }  (live, while recording)
 // POST /api/skill { title, transcript, sites? } -> { name, description, instructions, model }  (a SKILL.md from a recorded task)
 // GET  /api/bundle                     -> the person's delegation bundle (portable.md)
 //
@@ -29,7 +30,7 @@
 import crypto from 'node:crypto';
 import { hasDb, hasAuth, rest, one, q, userRest, userFromRequest } from './_lib/db.js';
 import { judgeObservation } from './_lib/judge-core.js';
-import { deriveTasks, deriveConfigured } from './_lib/derive-core.js';
+import { deriveTasks, deriveConfigured, narrate } from './_lib/derive-core.js';
 import { makeSkill, skillConfigured } from './_lib/skill-core.js';
 import { applyVerdict } from '../app/js/completion.js';
 import { buildBundle } from '../app/js/portable.js';
@@ -238,6 +239,13 @@ export default async function handler(req, res) {
       if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
       const b = req.body || {};
       return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes }));
+    }
+    if (op === 'narrate') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
+      if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
+      const b = req.body || {};
+      return res.status(200).json(await narrate({ lines: b.lines, context: b.context, image: b.image }));
     }
     if (op === 'skill') {
       if (req.method === 'GET') return res.status(200).json({ configured: skillConfigured() });

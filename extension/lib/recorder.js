@@ -20,13 +20,16 @@
 import { api, rest, session, me } from './api.js';
 import { activeTab, read, screenshot, installLogger, unread } from './tab.js';
 import { heuristicTasks, activeSecondsBetween } from '../shared/arbitrary.js';
-import { figurative } from '../shared/actions.js';
+import { liveActions } from '../shared/actions.js';
 import * as dev from './devstore.js';
 
 const SESSION_MAX_MS = 30 * 60e3;
 const AWAY_MS = 5 * 60e3;
 const IMAGE_EVERY_MIN = 7;
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 8;
+const IMAGE_NEAR_ACTION_MIN = 2; // a picture when something was done, at most this often
+const NARRATE_EVERY_MS = 60e3; // live narration: when 3 new lines, or a minute since the last with any new
+const NARRATE_MIN_LINES = 3;
 const MAX_NOTES = 22000; // characters of timeline per session
 const KEEP_TASKS = 5000;
 const FRAME_EVERY_MS = 4000; // dev mode: at most one picture per 4 s, when something changed…
@@ -143,10 +146,45 @@ export async function tick({ flush = false } = {}) {
     if (r.seg && (flush || now - r.seg.last > AWAY_MS || now - r.seg.start > SESSION_MAX_MS)) await close(r);
     if (r.on && !r.paused && !flush) await sample(r, now);
     await save(r);
+    if (r.on && !r.paused && !flush && r.seg) await narrateLive(r, now).catch(() => {});
     if (r.pending.length) await derivePending(r);
   } finally {
     busy = false;
   }
+}
+
+// Signed in, the site's model says what the new lines meant as they come, with a picture of the tab in front, so
+// the transcript reads as what was done on any site (lib/logger.js records the page's structure, not the site).
+async function narrateLive(r, now) {
+  const seg = r.seg;
+  const n = (seg.narr ||= { upto: 0, at: 0, actions: [], off: false });
+  const fresh = seg.lines.length - n.upto;
+  if (n.off || !fresh || (fresh < NARRATE_MIN_LINES && now - n.at < NARRATE_EVERY_MS)) return;
+  if (!(await session())) return;
+  const upto = seg.lines.length;
+  const rows = (a, b) => seg.lines.slice(a, b).map((text, i) => ({ n: a + i, text }));
+  const front = await activeTab();
+  const host = front && hostOf(front.url);
+  const image = host && !excluded(host, r.exclude) ? await screenshot(front, 800) : null;
+  let out;
+  try {
+    out = await api('/api/narrate', { method: 'POST', body: { lines: rows(n.upto, upto), context: rows(Math.max(0, n.upto - 20), n.upto), image } });
+  } catch (e) {
+    // No model or no accounts on the site: read lines here for the rest of the session. Otherwise try again later.
+    const latest = await load();
+    if (latest.seg?.id === seg.id) {
+      latest.seg.narr = { ...n, at: now, off: [401, 403, 404, 405, 503].includes(e.status) };
+      await save(latest);
+      r.seg = latest.seg;
+    }
+    return;
+  }
+  const latest = await load(); // the session may have moved on while the model worked
+  if (latest.seg?.id !== seg.id) return;
+  const told = (out.actions || []).map((a) => ({ ...a, lines: (a.lines || []).filter((i) => i >= n.upto && i < upto) })).filter((a) => a.lines.length);
+  latest.seg.narr = { upto, at: now, off: false, page: out.page || n.page || '', actions: [...n.actions, ...told].slice(-400) };
+  await save(latest);
+  r.seg = latest.seg;
 }
 
 // Between samples (dev mode, while the side panel shows the live transcript): write down what happened
@@ -245,7 +283,8 @@ async function userPass(r, now, tab, host, { count, agentNow }) {
   seg.samples.push(m);
   seg.visits.push({ min: m, host, title });
   const unreadable = !page || !page.text?.trim();
-  if (seg.images.length < MAX_IMAGES && (m - seg.lastImage >= IMAGE_EVERY_MIN || (unreadable && m - seg.lastImage >= 2))) {
+  const acted = seg.lines.length - linesBefore >= 2;
+  if (seg.images.length < MAX_IMAGES && (m - seg.lastImage >= IMAGE_EVERY_MIN || ((unreadable || acted) && m - seg.lastImage >= IMAGE_NEAR_ACTION_MIN))) {
     const data = await screenshot(tab, 640);
     if (data) {
       seg.images.push({ min: Math.floor(m), data });
@@ -408,7 +447,7 @@ async function derivePending(r) {
       times: seg.times || [],
       derived_by: by,
       dev: Boolean(seg.dev),
-      actions: actions || figurative(seg.lines),
+      actions: actions || liveActions(seg.lines, seg.narr),
       tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, agent_seconds: row.agent_seconds, method: row.method, sites: row.sites, outcome: row.outcome, lines: linesOf(seg, derived[i]) })),
     }).catch(() => {});
   }

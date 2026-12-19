@@ -21,6 +21,10 @@
       "destination": "/api/portable?op=derive"
     },
     {
+      "source": "/api/narrate",
+      "destination": "/api/portable?op=narrate"
+    },
+    {
       "source": "/api/skill",
       "destination": "/api/portable?op=skill"
     },

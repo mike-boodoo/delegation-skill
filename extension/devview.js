@@ -10,7 +10,7 @@
 import * as dev from './lib/devstore.js';
 import { CATEGORY_LABEL } from './shared/arbitrary.js';
 import { downloadSkill } from './lib/skill.js';
-import { figurative } from './shared/actions.js';
+import { figurative, liveActions } from './shared/actions.js';
 
 const WHO = { ai: 'done by an agent', assisted: 'with an agent' };
 
@@ -119,7 +119,7 @@ export function mountDev(root, { wide = false, onBack } = {}) {
         <div>
           <ol class="tx live">${(ui.raw
             ? lines.slice(from).map((l, i) => `<li><time>${times[from + i] ? esc(clock.format(times[from + i])) : ''}</time><span>${esc(strip(l))}</span></li>`)
-            : figurative(lines).filter((a) => a.lines.at(-1) >= from).map((a) => `<li class="${a.agent ? 'agent' : ''}" title="${esc(a.lines.map((i) => strip(lines[i])).join('\n'))}"><time>${times[a.lines.at(-1)] ? esc(clock.format(times[a.lines.at(-1)])) : ''}</time><span>${esc(a.text)}</span></li>`)
+            : liveActions(lines, seg?.narr).filter((a) => a.lines.at(-1) >= from).map((a) => `<li class="${a.agent ? 'agent' : ''}" title="${esc(a.lines.map((i) => strip(lines[i])).join('\n'))}"><time>${times[a.lines.at(-1)] ? esc(clock.format(times[a.lines.at(-1)])) : ''}</time><span>${esc(a.text)}</span></li>`)
           ).join('') || '<li class="muted">Nothing yet.</li>'}</ol>
           ${lines.length ? '<p class="muted small">Not sorted into tasks yet: that happens when the session ends (5 minutes away, or 30 minutes in) or you press “Make tasks now”.</p>' : ''}
         </div>
