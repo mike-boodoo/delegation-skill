@@ -81,6 +81,14 @@ of the actions that made it (the extension's dev mode highlights them). It needs
 the extension. Velocity from these tasks is computed by `app/js/arbitrary.js` (rules at the top of that file).
 Signed in, the tasks are kept in the `arbitrary_tasks` table, and bundles carry them as `arbitrary_tasks`.
 
+### From coding agents
+
+Coding agents (Claude Code, Codex, Cursor and other MCP clients) connect with one file,
+[`clients/agent-connector/delegation-agent.mjs`](clients/agent-connector/README.md), served at `/agent.mjs` (install
+page: `/app/coding-agents/`). It gives agents MCP tools for delegated tasks (reported through `/api/observe` with
+`source: "agent"`) and reads their session logs into timelines for `POST /api/derive` with `"source": "coding"`, which
+judges them as software work (done = passing tests, a commit or a pull request; `estimate_min` = a developer by hand).
+
 ## Delegation bundles
 
 A bundle is one JSON file: **Your data → Download my data** in the app, or `GET /api/bundle`.

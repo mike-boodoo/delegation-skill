@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coding agents — Delegation Skill</title>
+  <meta name="description" content="Connect Claude Code, Codex, Cursor and other coding agents: they take delegated tasks, and the work they do counts toward your velocity." />
+  <link rel="stylesheet" href="../styles.css" />
+  <style>
+    .page { max-width: 720px; margin: 0 auto; padding: 40px 20px 80px; }
+    .page h1 { margin: 8px 0 10px; }
+    .page ol { padding-left: 22px; line-height: 1.7; }
+    .page code { background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 6px; }
+    .page .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 20px 0; }
+    .page .card { padding: 14px 16px; }
+    .page .card h3 { margin: 0 0 4px; font-size: 15px; }
+    .page a.btn { text-decoration: none; }
+    .page pre { background: rgba(255,255,255,.07); padding: 12px 14px; border-radius: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+    .page .copy { margin-left: 8px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a href="../" class="brand">Delegation Skill</a>
+    <h1>Coding agents</h1>
+    <p class="muted">Most coding agents don’t work in a browser. Connect yours once, and two things happen: the agent can take tasks
+      people delegate to you and report them done, and everything it does for you is turned into tasks for your velocity, delegated or not.</p>
+
+    <h2>Connect</h2>
+    <p class="muted small">You need Node 18 or later. Run this in a terminal, then allow the code in the page that opens:</p>
+    <p><strong>macOS and Linux</strong></p>
+    <pre id="cmd-unix"></pre>
+    <p><strong>Windows (PowerShell)</strong></p>
+    <pre id="cmd-win"></pre>
+    <p class="muted small">It signs in with a code (no keys to copy), finds your agents and sets each up, reads your last 14 days of
+      agent sessions, and lives in <code>~/.delegation</code>. Restart your agents afterwards. <a href="./delegation-agent.mjs" id="dl">See or download the script</a>.</p>
+
+    <div class="grid-2">
+      <div class="card"><h3>Claude Code</h3><p class="muted small">An MCP server, a hook that reads each session when it ends, and a skill so Claude checks for delegated work.</p></div>
+      <div class="card"><h3>Codex</h3><p class="muted small">An MCP server in <code>~/.codex/config.toml</code>. Its sessions are read from <code>~/.codex/sessions</code>.</p></div>
+      <div class="card"><h3>Cursor, Windsurf</h3><p class="muted small">An MCP server. Their logs can’t be read, so the agent reports each piece of work with the <code>log_work</code> tool.</p></div>
+      <div class="card"><h3>Any MCP agent</h3><p class="muted small">Add <code>node ~/.delegation/delegation-agent.mjs mcp</code> as a stdio MCP server.</p></div>
+    </div>
+
+    <h2>Delegated tasks</h2>
+    <p class="muted">Ask your agent “what’s been delegated to me?”. It lists your tasks (<code>my_tasks</code>), accepts one when you agree,
+      and when every checklist item is met calls <code>finish_task</code> with the evidence: test output, the build, the commit or pull request.
+      The site’s model judges it against the checklist, like work seen in the browser, and the person who delegated it reviews it. It shows as done by AI.</p>
+
+    <h2>Agent velocity</h2>
+    <p class="muted">Each session is cut into stretches of work (a 15-minute pause or an hour ends one) and read as a timeline:
+      what you asked, files the agent edited with lines added and removed, commands it ran and how they ended, commits.
+      A model turns it into tasks such as “Fixed the login redirect loop”, judged done by passing tests, a commit or a pull request,
+      sized by how long a skilled developer would need by hand, and marked as done by AI or with your help. They count toward
+      your velocity next to what the Chrome extension records.</p>
+
+    <h2>What leaves your computer</h2>
+    <p class="muted small">Never code or file contents. Only file names and line counts, the commands the agent ran (cut to 120 characters, with anything that looks like a key or password removed) and how they ended (the line with the
+      test or build result), commit messages, and what you asked cut to 200 characters (<code>prompts off</code> sends only its length).
+      <code>exclude</code> a folder to never read its sessions, <code>pause</code> to stop, <code>uninstall</code> to remove everything from your agents.</p>
+    <pre>node ~/.delegation/delegation-agent.mjs status
+node ~/.delegation/delegation-agent.mjs exclude ~/work/secret-project
+node ~/.delegation/delegation-agent.mjs prompts off
+node ~/.delegation/delegation-agent.mjs uninstall</pre>
+  </div>
+  <script>
+    const site = location.origin;
+    document.getElementById('cmd-unix').textContent = `curl -fsSL ${site}/agent.mjs -o /tmp/delegation-agent.mjs && node /tmp/delegation-agent.mjs init --site ${site}`;
+    document.getElementById('cmd-win').textContent = `irm ${site}/agent.mjs -OutFile $env:TEMP\\delegation-agent.mjs; node $env:TEMP\\delegation-agent.mjs init --site ${site}`;
+    document.getElementById('dl').href = `${site}/agent.mjs`;
+  </script>
+</body>
+</html>

@@ -238,7 +238,7 @@ export default async function handler(req, res) {
       if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
       if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
       const b = req.body || {};
-      return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes }));
+      return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes, source: b.source === 'coding' ? 'coding' : 'browser' }));
     }
     if (op === 'narrate') {
       if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });

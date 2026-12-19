@@ -179,7 +179,24 @@ export async function narrate({ lines, context = [], image }) {
 }
 
 // { timeline, images?, minutes } -> { tasks, actions, model }
-export async function deriveTasks({ timeline, images = [], minutes = 30 }) {
+// A coding agent's session (lines from clients/agent-connector): the same tasks, judged as software work.
+const CODING = `This timeline is not from a browser: it is one session of a coding agent (such as Claude Code or Codex)
+working in a code repository for the person, from the agent's own log. Unmarked lines are the person (what they asked,
+in their words, cut short); [Agent] lines are the agent: files it read or edited (with lines added and removed),
+commands it ran and how they ended, searches, plans. "Committed", "Pushed" and "Opened pull request" lines come from
+git or the agent. Read it as software work:
+- A task is a change with one purpose ("Fixed the login redirect loop", "Added CSV export to reports", "Investigated
+  the flaky payment test"); name the feature or bug, not the files. Reading code with nothing changed is kind
+  "browsing" only if nothing was learned for the person; an investigation that answered their question is a task.
+- completed: true when tests or the build pass after the change, it was committed, pushed or a pull request opened,
+  or the agent reports it finished and nothing later contradicts it. Failing tests at the end mean not completed.
+- estimate_min: minutes a skilled developer would need to make the same change by hand, judged from the size and
+  difficulty of the edits and the debugging the lines show, not from how long the agent took.
+- method: "ai" when the agent wrote the change from the person's request; "assisted" when the person also edited or
+  ran things themselves in a meaningful way (unmarked lines that are not just requests); "manual" when no agent did it.
+- category is usually "coding"; "sites" lists the repository name.`;
+
+export async function deriveTasks({ timeline, images = [], minutes = 30, source = 'browser' }) {
   if (!client) throw fail(503, 'ANTHROPIC_API_KEY is not set on the server');
   if (typeof timeline !== 'string' || !timeline.trim()) throw fail(400, 'Need a timeline');
   const pics = picsOf(images, MAX_IMAGES);
@@ -191,7 +208,7 @@ export async function deriveTasks({ timeline, images = [], minutes = 30 }) {
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
-      system: SYSTEM,
+      system: source === 'coding' ? `${SYSTEM}\n\n${CODING}` : SYSTEM,
       messages: [{
         role: 'user',
         content: [

@@ -30,7 +30,8 @@ skill/
 Also in this repo: a voice delegation app (`app/`, see `app/README.md`) where people sign in with Google, GitHub or
 email, delegate to each other or to agents (`agents.md`), and keep their tasks, memory and velocity portable across
 devices and screen recorders (`portable.md`, reference recorder in `clients/os-recorder/`). Desktop users can do all of
-it from their own Chrome with the extension in `extension/`.
+it from their own Chrome with the extension in `extension/`, and coding agents (Claude Code, Codex, Cursor) connect with
+`clients/agent-connector/`: they take delegated tasks, and their sessions count toward velocity.
 
 ## Quick Start (Grok / compatible agents)
 
