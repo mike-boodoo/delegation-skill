@@ -6,7 +6,7 @@
 // the tab. Each stretch of activity (a "session", up to 30 minutes, ended early by 5 idle minutes) is
 // sent to the site, where a model splits it into the tasks it shows: what was worked on, whether it was
 // finished, and how long a typical skilled person would take to produce that result. Without a model,
-// heuristicTasks() makes one task per site from the timeline alone.
+// heuristicTasks() files each action under its site's tasks (sites.js) from the timeline alone.
 //
 // Velocity counts finished tasks, by the week, like delegated velocity (metrics.js), except that nobody
 // reviews them, so the model's word stands in for the review:
@@ -16,6 +16,7 @@
 // Browsing with nothing produced (reading, watching, scrolling) is kept as active time but earns no credit.
 
 import { figurative, productive, clampWords } from './actions.js';
+import { categoryOf, hostsOf, siteStats, siteTaskOf, localProfile } from './sites.js';
 
 export const CATEGORIES = ['writing', 'coding', 'design', 'research', 'communication', 'planning', 'data', 'admin', 'learning', 'personal', 'other'];
 export const CATEGORY_LABEL = {
@@ -100,84 +101,105 @@ export function activeSecondsBetween(samples, fromMin, toMin) {
 }
 
 // ------------------------------------------------------------- without a model
-const HOST_CATEGORY = [
-  [/docs\.google|notion\.so|word|medium\.com|substack|overleaf|dropbox\.com\/paper|quip/, 'writing'],
-  [/github|gitlab|bitbucket|codepen|codesandbox|replit|stackblitz|vercel|netlify|localhost|jsfiddle/, 'coding'],
-  [/figma|canva|miro|framer|webflow|dribbble|excalidraw|photopea/, 'design'],
-  [/sheets\.google|airtable|excel|looker|tableau|metabase|kaggle/, 'data'],
-  [/mail\.|outlook|slack|teams\.microsoft|discord|linkedin\.com\/messaging|whatsapp|messenger/, 'communication'],
-  [/calendar|asana|trello|linear\.app|jira|atlassian|monday\.com|clickup|todoist/, 'planning'],
-  [/scholar\.google|wikipedia|arxiv|perplexity|chatgpt|claude\.ai|gemini\.google|bing\.com|google\.[a-z.]+\/search|duckduckgo/, 'research'],
-  [/coursera|udemy|khanacademy|edx|duolingo|leetcode/, 'learning'],
-  [/youtube|netflix|twitch|reddit|x\.com|twitter|instagram|facebook|tiktok|amazon\.|ebay|spotify/, 'personal'],
-];
-const categoryOf = (host) => (HOST_CATEGORY.find(([re]) => re.test(host)) || [, 'other'])[1];
 
 // segment: { samples: [minute, …], visits: [{ min, host, title }], inputs: { host: n }, lines, times, start,
 //            agentSamples, agentVisits, agentInputs: the same for an agent working for the person }
-// Without a model: one task per site, or per group of sites the work was carried between (a copy on one, a paste on
-// another), named after what was done there (lib actions.js) rather than the page. `method`: who did it.
-export function heuristicTasks(seg) {
-  const byHost = {};
-  const add = (v) => {
-    const h = (byHost[v.host] ||= { host: v.host, from: v.min, to: v.min, titles: {} });
-    h.from = Math.min(h.from, v.min);
-    h.to = Math.max(h.to, v.min);
-    if (v.title) h.titles[v.title] = (h.titles[v.title] || 0) + 1;
-  };
-  (seg.visits || []).forEach(add);
-  (seg.agentVisits || []).forEach(add);
-  // What was done, and on which site each action happened.
+// profiles: { host: site profile } (sites.js; the model's, else made from the page's controls).
+// Without a model: every action falls under the site it happened on and the site task its verb matches; each
+// productive action is one instance of that task (finished when the page showed a result), and sites that were only
+// visited are one browsing entry each, with their visits.
+export function heuristicTasks(seg, profiles = {}) {
   const lines = seg.lines || [];
-  const hostAt = [];
-  const cur = { user: '', agent: '' };
-  lines.forEach((l, i) => {
-    const who = /^\[\+\d+\] \[(Agent|AI)\]/.test(l) ? 'agent' : 'user';
-    const o = /(?:Opened|Back to) ".*?" (\S+)/.exec(l);
-    if (o) cur[who] = o[1].replace(/\/.*$/, '');
-    hostAt[i] = cur[who];
-  });
+  const hostAt = hostsOf(lines);
+  const stats = siteStats(seg);
+  const minuteAt = (i) => {
+    const m = /^\[\+(\d+)\]/.exec(lines[i] || '');
+    return m ? +m[1] : 0;
+  };
   const actions = figurative(lines);
-  // Sites joined by work carried between them are one task.
-  const parent = {};
-  const find = (h) => (parent[h] && parent[h] !== h ? (parent[h] = find(parent[h])) : h);
+  const tasks = [];
+  const busy = new Set();
   for (const a of actions) {
-    const hosts = [...new Set(a.lines.map((i) => hostAt[i]).filter((h) => h && byHost[h]))];
-    for (const h of hosts.slice(1)) parent[find(h)] = find(hosts[0]);
+    const host = hostAt[a.lines.at(-1)] || hostAt[a.lines[0]];
+    if (!host || !productive(a)) continue;
+    const profile = profiles[host] || localProfile(host, { title: stats.find((x) => x.host === host)?.title });
+    const id = siteTaskOf(a.text, profile);
+    const task = profile.tasks.find((t) => t.id === id);
+    const shown = a.lines.some((i) => /^\[\+\d+\] (\[(Agent|AI)\] )?(Result:|Submitted )/.test(lines[i] || '') || /\(now “/.test(a.text));
+    const signal = task?.signals?.find((sg) => lines.slice(a.lines[0]).some((l) => l.toLowerCase().includes(sg.toLowerCase())));
+    const hosts = [...new Set(a.lines.map((i) => hostAt[i]).filter(Boolean))];
+    busy.add(host);
+    tasks.push({
+      title: a.text.replace(/^Agent /, '').replace(/^./, (c) => c.toUpperCase()),
+      category: task?.category || profile.category || categoryOf(host),
+      kind: 'task',
+      completed: Boolean(shown || signal),
+      outcome: clampWords(a.text),
+      evidence: signal ? `“${signal}” showed on the page` : shown ? 'The page changed as a result' : null,
+      estimate_min: task?.estimate_min || null,
+      confidence: null,
+      from_min: minuteAt(a.lines[0]),
+      to_min: minuteAt(a.lines.at(-1)),
+      sites: hosts.slice(0, 5),
+      method: a.agent ? 'ai' : 'manual',
+      lines: a.lines,
+      site: host,
+      site_task: id || 'other',
+      fulfillment: signal ? `Showed “${signal}”` : shown ? 'A result showed on the page' : `No sign it was ${task ? 'fulfilled' : 'finished'}`,
+      visits: stats.find((x) => x.host === host)?.visits ?? null,
+    });
   }
-  const groups = {};
-  for (const h of Object.values(byHost)) (groups[find(h.host)] ||= []).push(h);
-  return Object.values(groups)
-    .map((hs) => {
-      const hosts = hs.map((h) => h.host);
-      const from = Math.min(...hs.map((h) => h.from));
-      const to = Math.max(...hs.map((h) => h.to));
-      const mine = hosts.reduce((a, h) => a + (seg.inputs?.[h] || 0), 0);
-      const agent = hosts.reduce((a, h) => a + (seg.agentInputs?.[h] || 0), 0);
-      const inputs = mine + agent;
-      const done = actions.filter((a) => productive(a) && a.lines.some((i) => hosts.includes(hostAt[i])));
-      const top = Object.entries(Object.assign({}, ...hs.map((h) => h.titles))).sort((a, b) => b[1] - a[1])[0]?.[0] || hosts[0];
-      const category = categoryOf(hosts[0]);
-      const made = (inputs >= 3 || done.length > 0) && (category !== 'personal' || agent > 0 || done.length > 1);
-      const method = agent && mine ? 'assisted' : agent ? 'ai' : 'manual';
-      const first = done[0]?.text.replace(/^Agent /, '').replace(/^./, (c) => c.toUpperCase());
-      const title = made && first
-        ? clampWords(`${first}${done.length > 1 ? `, and ${done.length - 1} more` : ''}`)
-        : `${made ? 'Worked on' : 'Read'} ${clampWords(top, 12)}${top.includes(hosts[0]) ? '' : ` (${hosts.join(', ')})`}`;
-      return {
-        title,
-        category,
-        kind: made ? 'task' : 'browsing',
-        completed: made,
-        outcome: made ? clampWords(done.length ? done.slice(0, 3).map((a) => a.text).join('; ') : `${inputs} edits or actions on ${hosts.join(', ')}`) : null,
-        estimate_min: null,
-        confidence: null,
-        from_min: from,
-        to_min: to,
-        sites: hosts.slice(0, 5),
-        method,
-        lines: done.flatMap((a) => a.lines),
-      };
-    })
-    .filter((t) => activeSecondsBetween(seg.samples || [], t.from_min, t.to_min) + activeSecondsBetween(seg.agentSamples || [], t.from_min, t.to_min) >= 60);
+  // Sites with visits and no task: what was read there.
+  for (const st of stats) {
+    if (busy.has(st.host) || st.seconds + st.agent_seconds < 60) continue;
+    const p = profiles[st.host];
+    const mine = actions.filter((a) => a.lines.some((i) => hostAt[i] === st.host));
+    const idx = lines.map((l, i) => i).filter((i) => hostAt[i] === st.host);
+    const inputs = (seg.inputs?.[st.host] || 0) + (seg.agentInputs?.[st.host] || 0);
+    const made = inputs >= 3 && (categoryOf(st.host) !== 'personal' || (seg.agentInputs?.[st.host] || 0) > 0); // typed a lot: wrote something
+    tasks.push({
+      title: `${made ? 'Worked on' : 'Visited'} ${p?.name || st.title || st.host}${!made && st.visits + st.agent_visits > 1 ? ` (${st.visits + st.agent_visits} visits)` : ''}`,
+      category: p?.category || categoryOf(st.host),
+      kind: made ? 'task' : 'browsing',
+      completed: made,
+      outcome: made ? `${inputs} edits or actions on ${st.host}` : p?.browse ? clampWords(p.browse) : null,
+      estimate_min: null,
+      confidence: null,
+      from_min: idx.length ? minuteAt(idx[0]) : 0,
+      to_min: idx.length ? minuteAt(idx.at(-1)) : 0,
+      sites: [st.host],
+      method: st.agent_seconds && st.seconds ? 'assisted' : st.agent_seconds ? 'ai' : 'manual',
+      lines: mine.flatMap((a) => a.lines),
+      site: st.host,
+      site_task: made ? 'other' : 'visit',
+      fulfillment: made ? `${inputs} edits` : null,
+      visits: st.visits + st.agent_visits,
+    });
+  }
+  return tasks.sort((x, y) => x.from_min - y.from_min);
+}
+
+// Per site, over all recorded tasks: visits (counted once per stretch), tasks attempted and fulfilled there, and the
+// credited minutes they earned. Rows from the same stretch share an id prefix (<stretch>-<n>).
+export function siteSummary(tasks) {
+  const by = {};
+  const seen = new Set();
+  for (const t of tasks || []) {
+    if (t.removed) continue;
+    const host = t.site || t.sites?.[0];
+    if (!host) continue;
+    const s = (by[host] ||= { site: host, visits: 0, tasks: 0, fulfilled: 0, minutes: 0, byTask: {} });
+    const stretch = `${String(t.id || '').replace(/-\d+$/, '')}|${host}`;
+    if (t.visits && !seen.has(stretch)) {
+      seen.add(stretch);
+      s.visits += t.visits;
+    }
+    if (t.kind !== 'task') continue;
+    s.tasks++;
+    if (t.completed) s.fulfilled++;
+    s.minutes += creditMinutes(t);
+    if (t.site_task && t.site_task !== 'visit') (s.byTask[t.site_task] ||= { attempted: 0, fulfilled: 0 }).attempted++;
+    if (t.site_task && t.completed && s.byTask[t.site_task]) s.byTask[t.site_task].fulfilled++;
+  }
+  return Object.values(by).sort((a, b) => b.minutes - a.minutes || b.visits - a.visits);
 }

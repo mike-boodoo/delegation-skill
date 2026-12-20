@@ -12,11 +12,15 @@ app's built-in one. Same account, tasks, memory and velocity as the app (see [`p
 
 **Arbitrary velocity** (works without an account too): turn recording on and work as usual. Every 30 seconds that Chrome is in
 use, the recorder notes the tab in front (pages, clicks and typing, never private fields; what changed in the page text;
-every few minutes a small picture of the tab). Each stretch of work, up to 30 minutes, goes to `/api/derive`, which
-names the tasks it shows (when signed in); signed out, or without a model on the site, one task per site is made
-from the notes. Pictures are then dropped; the tasks are kept in this browser, and with the account when signed in
+every few minutes a small picture of the tab). The first time a site is visited, a model analyzes it (`/api/site`: what
+it is for, the tasks it exists to fulfil and how to tell each was fulfilled; kept in this browser for 30 days). Each
+stretch of work, up to 30 minutes, goes to `/api/derive` with every site's visits, time and analysis: each action falls
+under its site and one of that site's tasks, and the tasks derived are instances of them, fulfilled only when the site's
+signs show (when signed in). Signed out, or without a model on the site, a rough profile is read from each page's
+buttons and actions are matched to it by verb (`app/js/sites.js`). Pictures are then dropped; the tasks are kept in this browser, and with the account when signed in
 (`arbitrary_tasks`). The transcripts of the last 8 sessions stay in this browser only, for skills (below). The
-**My velocity** page (`profile.html`) shows arbitrary velocity, weekly credited hours, where the time went, and every
+**My velocity** page (`profile.html`) shows arbitrary velocity, weekly credited hours, each site's visits and tasks
+fulfilled, where the time went, and every
 task, with a way to remove wrong ones, exclude sites, pause or turn recording off. The badge shows REC while recording.
 
 **Claude working for you** (Claude in Chrome, or any agent that drives your tabs) is recorded too, even in a tab in the
@@ -46,7 +50,8 @@ With a model, `/api/derive` writes these (`actions`) and names tasks by the goal
 a picture of the tab, live (every few seconds while the view is open). When a session is sorted into tasks, the
 model also says which transcript lines made each task; those lines are highlighted in the task's color and number,
 and everything else is marked arbitrary. Click an action to see the picture nearest to it; the film strip is
-colored by task. Transcripts and pictures (up to 160 per session, last 8 sessions) stay in this browser
+colored by task. **By site** (on by default) shows each site with its visits, pages and time (yours and an agent's),
+what it is for, and under each of its tasks the tasks derived from it and the actions that served them. Transcripts and pictures (up to 160 per session, last 8 sessions) stay in this browser
 (IndexedDB, `lib/devstore.js`); nothing extra is sent to the site.
 
 Notifications (new task, accepted, declined, sent for review, approved, changes requested) and the badge come from the
@@ -81,7 +86,7 @@ sidepanel.html     the panel; panel.js + panel.css
 permission.html    asks for the microphone in a tab (a side panel can't show the prompt)
 lib/api.js         site, session (refreshes itself), device and OAuth sign-in, /api and database calls
 lib/tab.js         reads and acts on a tab: activity log, numbered elements, click/type/select, screenshot
-shared/            copies of app/js agent, intent, spec, catalog, metrics and arbitrary. Don't edit: run sync-shared.sh
+shared/            copies of app/js agent, intent, spec, catalog, metrics, arbitrary, actions and sites. Don't edit: run sync-shared.sh
 sync-shared.sh     refreshes shared/ and builds app/extension/delegation-skill-extension.zip
 ```
 

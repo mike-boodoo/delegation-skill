@@ -36,3 +36,18 @@
 /* Lines an agent did (Claude in Chrome, or the extension's own agent) are marked in text too: "[Agent]". */
 .tx li.agent > span:last-child { font-style: italic; }
 .leg .skill-btn { margin-left: 6px; padding: 1px 8px; font-size: 11px; }
+
+/* By site: each site, its visits, and its tasks with the actions that served them. */
+.sites { display: flex; flex-direction: column; gap: 10px; }
+.site-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #121219; }
+.site-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.site-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); margin: 4px 0; }
+.site-stats b { color: var(--text); }
+.site-card p { margin: 4px 0; }
+.site-tasks { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.st-head { display: flex; gap: 6px; align-items: baseline; font-size: 13px; }
+.st .mark { width: 14px; text-align: center; color: var(--muted); }
+.st.done .mark { color: #22c55e; }
+.st.tried .mark { color: #eab308; }
+.st-task { display: flex; gap: 8px; align-items: baseline; margin: 4px 0 4px 20px; font-size: 13px; }
+.st .tx { margin: 4px 0 0 20px; max-height: 220px; }

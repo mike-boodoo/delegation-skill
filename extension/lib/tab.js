@@ -4,7 +4,7 @@
 // so each must be self-contained. The activity log they read is lib/logger.js, injected before
 // every read (it installs itself once per page). Actions by the AI agent are marked [AI] there.
 
-function pageRead({ elements = false, drain = true } = {}) {
+function pageRead({ elements = false, drain = true, outline: wantOutline = false } = {}) {
   const SECRET = /pass|pwd|card|cvc|cvv|ccnum|cc-|one-time|otp|ssn|security.?code|pin\b/i;
   const secret = (el) => (el.getAttribute?.('type') || '').toLowerCase() === 'password' || SECRET.test(`${el.name || ''} ${el.id || ''} ${el.getAttribute?.('autocomplete') || ''}`);
   const label = (el) => {
@@ -45,7 +45,38 @@ function pageRead({ elements = false, drain = true } = {}) {
       list.push(`[${n}] ${tag}${el.type && tag === 'input' ? `[type=${el.type}]` : ''} ${label(el).replace(/^\S+ /, '')}${extra}${where}`);
     }
   }
-  return { url: location.href, title: document.title, text: (document.body?.innerText || '').slice(0, 8000), fields, events, elements: list };
+  // For analyzing what the site is for: its headings, named regions and controls, one per line (role "name").
+  let outline;
+  if (wantOutline) {
+    const seen = new Set();
+    const out = [];
+    const add = (s) => {
+      if (s && !seen.has(s) && out.length < 120) {
+        seen.add(s);
+        out.push(s);
+      }
+    };
+    const name = (el) => (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('title') || el.getAttribute('placeholder') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    const shown = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    };
+    document.querySelectorAll('h1,h2,h3').forEach((h) => shown(h) && name(h) && add(`heading "${name(h)}"`));
+    document.querySelectorAll('main,nav,form,dialog,[role=main],[role=navigation],[role=search],[role=dialog],[role=region][aria-label],section[aria-label]').forEach((el) => {
+      const n = el.getAttribute('aria-label') || el.querySelector('h1,h2,h3,legend')?.innerText?.trim()?.slice(0, 60) || '';
+      add(`${el.getAttribute('role') || el.tagName.toLowerCase()}${n ? ` "${n}"` : ''}`);
+    });
+    document.querySelectorAll('button,[role=button],a[href],[role=link],[role=tab],[role=menuitem],input:not([type=hidden]),select,textarea').forEach((el) => {
+      if (!shown(el) || secret(el)) return;
+      const tag = el.tagName.toLowerCase();
+      const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'select' ? 'combobox' : tag === 'textarea' ? 'textbox' : el.type === 'checkbox' ? 'checkbox' : el.type === 'submit' || el.type === 'button' ? 'button' : 'textbox');
+      let n = name(el);
+      if (role === 'textbox' || role === 'combobox' || role === 'checkbox') n = (el.labels?.[0]?.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '').trim().slice(0, 60); // never what's typed in it
+      if (n) add(`${role} "${n}"`);
+    });
+    outline = out.join('\n');
+  }
+  return { url: location.href, title: document.title, text: (document.body?.innerText || '').slice(0, 8000), fields, events, elements: list, outline };
 }
 
 function pageAct(a) {

@@ -20,6 +20,7 @@
 //      screen). The judge reads it, the shared completion rule (app/js/completion.js) reads the
 //      task's saved trace, and the task is updated as the person: progress, then completed.
 // POST /api/derive { timeline, images?, minutes } -> { tasks, model }  (arbitrary velocity; see app/js/arbitrary.js)
+// POST /api/site { host, title, url, text, outline, image? } -> { name, kind, purpose, category, browse, tasks: [{ id, name, done_when, signals, estimate_min, category }] }
 // POST /api/narrate { lines: [{n,text}], context?, image? } -> { page, actions, model }  (live, while recording)
 // POST /api/skill { title, transcript, sites? } -> { name, description, instructions, model }  (a SKILL.md from a recorded task)
 // GET  /api/bundle                     -> the person's delegation bundle (portable.md)
@@ -30,7 +31,7 @@
 import crypto from 'node:crypto';
 import { hasDb, hasAuth, rest, one, q, userRest, userFromRequest } from './_lib/db.js';
 import { judgeObservation } from './_lib/judge-core.js';
-import { deriveTasks, deriveConfigured, narrate } from './_lib/derive-core.js';
+import { deriveTasks, deriveConfigured, narrate, analyzeSite } from './_lib/derive-core.js';
 import { makeSkill, skillConfigured } from './_lib/skill-core.js';
 import { applyVerdict } from '../app/js/completion.js';
 import { buildBundle } from '../app/js/portable.js';
@@ -208,7 +209,7 @@ async function observe(req, me) {
   return { verdict, streak: r.streak, low_streak: r.lowStreak, finished: r.finished, task: brief(row) };
 }
 
-const ARBITRARY_COLUMNS = 'id,title,category,kind,completed,outcome,evidence,estimate_min,confidence,active_seconds,agent_seconds,method,sites,started_at,ended_at,derived_by';
+const ARBITRARY_COLUMNS = 'id,title,category,kind,completed,outcome,evidence,estimate_min,confidence,active_seconds,agent_seconds,method,sites,site,site_task,fulfillment,visits,started_at,ended_at,derived_by';
 
 async function bundle(req, me) {
   const { me: person, tasks } = await myTasks(me);
@@ -238,14 +239,21 @@ export default async function handler(req, res) {
       if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
       if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
       const b = req.body || {};
-      return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes, source: b.source === 'coding' ? 'coding' : 'browser' }));
+      return res.status(200).json(await deriveTasks({ timeline: b.timeline, images: b.images, minutes: b.minutes, source: b.source === 'coding' ? 'coding' : 'browser', sites: b.sites }));
+    }
+    if (op === 'site') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
+      if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
+      const b = req.body || {};
+      return res.status(200).json(await analyzeSite({ host: b.host, title: b.title, url: b.url, text: b.text, outline: b.outline, image: b.image }));
     }
     if (op === 'narrate') {
       if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
       if (!hasAuth()) throw fail(503, 'This site has no accounts yet (SUPABASE_URL, SUPABASE_ANON_KEY)');
       if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in first' });
       const b = req.body || {};
-      return res.status(200).json(await narrate({ lines: b.lines, context: b.context, image: b.image }));
+      return res.status(200).json(await narrate({ lines: b.lines, context: b.context, image: b.image, sites: b.sites }));
     }
     if (op === 'skill') {
       if (req.method === 'GET') return res.status(200).json({ configured: skillConfigured() });

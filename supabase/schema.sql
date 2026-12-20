@@ -380,6 +380,10 @@ create table if not exists public.arbitrary_tasks (
   sites          jsonb not null default '[]'::jsonb check (jsonb_typeof(sites) = 'array' and length(sites::text) <= 2000),
   started_at     timestamptz not null,
   ended_at       timestamptz not null,
+  site           text check (char_length(site) <= 120),        -- the host where it was fulfilled
+  site_task      text check (char_length(site_task) <= 40),    -- which of that site's tasks it is ('visit' for browsing)
+  fulfillment    text check (char_length(fulfillment) <= 300), -- the sign it was fulfilled, or what is missing
+  visits         integer check (visits between 0 and 10000),   -- visits to that site in the stretch
   derived_by     text check (char_length(derived_by) <= 80), -- the model, or 'local' without one
   removed        boolean not null default false,
   created_at     timestamptz not null default now(),
@@ -388,6 +392,10 @@ create table if not exists public.arbitrary_tasks (
 -- Tables made before agents were recorded:
 alter table public.arbitrary_tasks add column if not exists agent_seconds integer not null default 0 check (agent_seconds between 0 and 86400);
 alter table public.arbitrary_tasks add column if not exists method text not null default 'manual' check (method in ('manual', 'ai', 'assisted'));
+alter table public.arbitrary_tasks add column if not exists site text check (char_length(site) <= 120);
+alter table public.arbitrary_tasks add column if not exists site_task text check (char_length(site_task) <= 40);
+alter table public.arbitrary_tasks add column if not exists fulfillment text check (char_length(fulfillment) <= 300);
+alter table public.arbitrary_tasks add column if not exists visits integer check (visits between 0 and 10000);
 create index if not exists arbitrary_tasks_owner_time on public.arbitrary_tasks (owner_id, started_at desc);
 alter table public.arbitrary_tasks enable row level security;
 drop policy if exists "owners manage their arbitrary tasks" on public.arbitrary_tasks;

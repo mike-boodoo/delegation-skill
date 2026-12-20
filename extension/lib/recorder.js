@@ -21,6 +21,7 @@ import { api, rest, session, me } from './api.js';
 import { activeTab, read, screenshot, installLogger, unread } from './tab.js';
 import { heuristicTasks, activeSecondsBetween } from '../shared/arbitrary.js';
 import { liveActions } from '../shared/actions.js';
+import { siteStats, localProfile, siteTaskOf, hostsOf, PROFILE_MAX_AGE } from '../shared/sites.js';
 import * as dev from './devstore.js';
 
 const SESSION_MAX_MS = 30 * 60e3;
@@ -32,6 +33,8 @@ const NARRATE_EVERY_MS = 60e3; // live narration: when 3 new lines, or a minute 
 const NARRATE_MIN_LINES = 3;
 const MAX_NOTES = 22000; // characters of timeline per session
 const KEEP_TASKS = 5000;
+const ANALYZE_PER_LOOK = 2; // sites analyzed per look
+const LOCAL_PROFILE_MAX_AGE = 864e5; // a profile made without the model: try the model again a day later
 const FRAME_EVERY_MS = 4000; // dev mode: at most one picture per 4 s, when something changed…
 const FRAME_IDLE_MS = 15000; // …or every 15 s regardless
 const MAX_FRAMES = 160; // per session; past that, every other frame is dropped
@@ -146,6 +149,10 @@ export async function tick({ flush = false } = {}) {
     if (r.seg && (flush || now - r.seg.last > AWAY_MS || now - r.seg.start > SESSION_MAX_MS)) await close(r);
     if (r.on && !r.paused && !flush) await sample(r, now);
     await save(r);
+    if (r.on && !r.paused && !flush && r.seg?.toAnalyze && Object.keys(r.seg.toAnalyze).length) {
+      await analyzeSites(r.seg).catch(() => {});
+      await save(r);
+    }
     if (r.on && !r.paused && !flush && r.seg) await narrateLive(r, now).catch(() => {});
     if (r.pending.length) await derivePending(r);
   } finally {
@@ -168,7 +175,8 @@ async function narrateLive(r, now) {
   const image = host && !excluded(host, r.exclude) ? await screenshot(front, 800) : null;
   let out;
   try {
-    out = await api('/api/narrate', { method: 'POST', body: { lines: rows(n.upto, upto), context: rows(Math.max(0, n.upto - 20), n.upto), image } });
+    const sites = (await sitesOf(seg)).filter((x) => x.profile).map(({ host, visits, agent_visits, seconds, agent_seconds, profile }) => ({ host, visits, agent_visits, seconds, agent_seconds, profile }));
+    out = await api('/api/narrate', { method: 'POST', body: { lines: rows(n.upto, upto), context: rows(Math.max(0, n.upto - 20), n.upto), image, sites } });
   } catch (e) {
     // No model or no accounts on the site: read lines here for the rest of the session. Otherwise try again later.
     const latest = await load();
@@ -259,6 +267,7 @@ async function userPass(r, now, tab, host, { count, agentNow }) {
     seg.key = key;
     if (!back) seg.seen = [...seg.seen, key].slice(-60);
     if (!back && page?.text && room) addLine(seg, now, `${stamp(m)} Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+    if (!back) await noteSite(seg, host, tab, page, true);
     seg.text = page?.text || '';
   } else if (page?.text && page.text !== seg.text) {
     const added = addedText(seg.text, page.text);
@@ -345,6 +354,7 @@ async function agentPass(r, now, { count, skip, driven, away }) {
     if (key !== known.key && (agents || isDriven)) {
       const path = pathOf(page.url);
       addLine(s, now, `${stamp(m)} ${who}Opened "${title}" ${host}${path === '/' ? '' : path} (in a tab in the background)`);
+      await noteSite(s, host, tab, page, false);
       if (page.text && room) addLine(s, now, `${stamp(m)} ${who}Page text: ${page.text.replace(/\s+/g, ' ').slice(0, 400)}`);
     } else if (page.text && known.text && page.text !== known.text && (agents || isDriven)) {
       const added = addedText(known.text, page.text);
@@ -399,21 +409,100 @@ async function close(r) {
   r.pending = r.pending.slice(-6);
 }
 
+// ---- What each site is for (shared/sites.js): analyzed once per site by the model, kept in this browser.
+const profilesAll = async () => (await chrome.storage.local.get('siteProfiles')).siteProfiles || {};
+const fresh = (e) => e && Date.now() - e.at < (e.profile?.local ? LOCAL_PROFILE_MAX_AGE : PROFILE_MAX_AGE);
+export async function profilesFor(hosts) {
+  const all = await profilesAll();
+  return Object.fromEntries(hosts.filter((h) => all[h]).map((h) => [h, all[h].profile]));
+}
+
+// A site seen for the first time (or not for a month): keep what its page shows, to analyze at the next look.
+async function noteSite(seg, host, tab, page, front) {
+  if (!host || !page || seg.toAnalyze?.[host]) return;
+  if (fresh((await profilesAll())[host])) return;
+  const full = await read(tab.id, { drain: false, outline: true });
+  seg.toAnalyze ||= {};
+  seg.toAnalyze[host] = {
+    host,
+    title: (page.title || '').slice(0, 200),
+    url: (page.url || '').slice(0, 300),
+    text: (page.text || '').slice(0, 3000),
+    outline: (full?.outline || '').slice(0, 4000),
+    image: front ? await screenshot(tab, 800) : null,
+  };
+}
+
+// Analyze waiting sites: with the model when signed in, else from the page's own controls (tried again a day later).
+async function analyzeSites(seg, max = ANALYZE_PER_LOOK) {
+  const queue = Object.values(seg?.toAnalyze || {});
+  if (!queue.length) return 0;
+  const signedIn = Boolean(await session());
+  const all = await profilesAll();
+  let done = 0;
+  for (const snap of queue.slice(0, max)) {
+    if (fresh(all[snap.host])) {
+      delete seg.toAnalyze[snap.host];
+      continue;
+    }
+    let profile = null;
+    let by = 'local';
+    if (signedIn) {
+      try {
+        const out = await api('/api/site', { method: 'POST', body: snap });
+        by = out.model || 'model';
+        delete out.model;
+        profile = out;
+      } catch (e) {
+        if (![400, 401, 403, 404, 405, 422, 503].includes(e.status)) break; // busy: next look
+      }
+    }
+    profile ||= localProfile(snap.host, snap);
+    all[snap.host] = { profile, at: Date.now(), by };
+    delete seg.toAnalyze[snap.host];
+    done++;
+  }
+  const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 500);
+  await chrome.storage.local.set({ siteProfiles: Object.fromEntries(keep) });
+  return done;
+}
+
+// The sites of a stretch, with visits, time and what each is for.
+async function sitesOf(seg) {
+  const stats = siteStats(seg);
+  const profiles = await profilesFor(stats.map((x) => x.host));
+  return stats.map((x) => ({ ...x, profile: profiles[x.host] || null }));
+}
+
+// Each action under its site and the site task it served (the model says so itself; this fills in the rest).
+function placeActions(actions, lines, sites) {
+  const hostAt = hostsOf(lines);
+  const byHost = Object.fromEntries(sites.map((x) => [x.host, x.profile]));
+  return actions.map((a) => {
+    if (a.site && a.site_task) return a;
+    const site = a.site || hostAt[a.lines.at(-1)] || hostAt[a.lines[0]] || '';
+    const id = /^(Agent )?(went to|browsed|switched back|followed|opened)/i.test(a.text) ? 'visit' : siteTaskOf(a.text, byHost[site]) || 'other';
+    return { ...a, site, site_task: a.site_task || id };
+  });
+}
+
 async function derivePending(r) {
   const seg = r.pending[0];
   const minutes = Math.ceil((seg.last - seg.start) / 60e3) + 1;
+  await analyzeSites(seg, 25).catch(() => {}); // every site of the stretch analyzed before its tasks are derived
+  const sites = await sitesOf(seg);
   let derived;
   let actions = null; // what the lines meant, from the model; else worked out here
   let by = 'local';
   try {
-    const out = await api('/api/derive', { method: 'POST', body: { timeline: seg.lines.map((l, i) => `L${i} ${l}`).join('\n'), images: seg.images, minutes } });
+    const out = await api('/api/derive', { method: 'POST', body: { timeline: seg.lines.map((l, i) => `L${i} ${l}`).join('\n'), images: seg.images, minutes, sites: sites.map(({ title, pages, ...x }) => x) } });
     derived = out.tasks || [];
     if (Array.isArray(out.actions) && out.actions.length) actions = out.actions;
     by = out.model || 'model';
   } catch (e) {
     // A busy or unreachable site: try again next time, unless it has been waiting for an hour.
     if (![400, 401, 404, 413, 422, 503].includes(e.status) && Date.now() - seg.last < 3600e3) return;
-    derived = heuristicTasks(seg);
+    derived = heuristicTasks(seg, Object.fromEntries(sites.filter((x) => x.profile).map((x) => [x.host, x.profile])));
   }
   const rows = derived.map((t, i) => {
     const started = seg.start + t.from_min * 60e3;
@@ -433,6 +522,10 @@ async function derivePending(r) {
       sites: t.sites || [],
       started_at: new Date(started).toISOString(),
       ended_at: new Date(Math.min(seg.last, Math.max(started, seg.start + (t.to_min + 0.5) * 60e3))).toISOString(),
+      site: t.site || t.sites?.[0] || null,
+      site_task: t.site_task || null,
+      fulfillment: t.fulfillment || null,
+      visits: t.visits ?? sites.find((x) => x.host === (t.site || t.sites?.[0]))?.visits ?? null,
       derived_by: by,
       removed: false,
       synced: false,
@@ -447,8 +540,9 @@ async function derivePending(r) {
       times: seg.times || [],
       derived_by: by,
       dev: Boolean(seg.dev),
-      actions: actions || liveActions(seg.lines, seg.narr),
-      tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, agent_seconds: row.agent_seconds, method: row.method, sites: row.sites, outcome: row.outcome, lines: linesOf(seg, derived[i]) })),
+      actions: placeActions(actions || liveActions(seg.lines, seg.narr), seg.lines, sites),
+      sites: sites.map((x) => ({ ...x, profile: x.profile && { name: x.profile.name, kind: x.profile.kind, purpose: x.profile.purpose, browse: x.profile.browse, local: Boolean(x.profile.local), tasks: x.profile.tasks.map((t) => ({ id: t.id, name: t.name, done_when: t.done_when })) } })),
+      tasks: rows.map((row, i) => ({ id: row.id, title: row.title, kind: row.kind, completed: row.completed, category: row.category, confidence: row.confidence, estimate_min: row.estimate_min, active_seconds: row.active_seconds, agent_seconds: row.agent_seconds, method: row.method, sites: row.sites, outcome: row.outcome, site: row.site, site_task: row.site_task, fulfillment: row.fulfillment, visits: row.visits, lines: linesOf(seg, derived[i]) })),
     }).catch(() => {});
   }
   const fresh = await load(); // the session may have moved on while the model worked

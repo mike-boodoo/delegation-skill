@@ -76,6 +76,22 @@ The response also has `actions`: the timeline as what it meant (`{ text, lines, 
 spanning tabs), and task titles name the goal at most 25 words long. Lines an agent did for the person (Claude in Chrome, for example) start with `[Agent]`; `method` says who did each task
 (`ai`, `assisted` or `manual`), and tasks carry `agent_seconds` next to `active_seconds`.
 
+**Sites.** Every site visited is analyzed once by a model, from its address, title, an outline of the page (headings,
+regions, controls), some text and a picture:
+
+```
+POST /api/site   { "host": "www.linkedin.com", "title": "Jobs | LinkedIn", "url": "…", "text": "…", "outline": "button \"Easy Apply\"\n…", "image": "data:…" }
+  -> { "name": "LinkedIn", "kind": "job board and professional network", "purpose": "…", "category": "admin", "browse": "…",
+       "tasks": [{ "id": "apply-to-job", "name": "Apply to a job", "done_when": "The job shows Applied…", "signals": ["Applied"], "estimate_min": 12, "category": "admin" }, …] }
+```
+
+`/api/derive` (and `/api/narrate`) then take `sites: [{ host, visits, agent_visits, seconds, agent_seconds, profile }]`.
+A visit is arriving at a site from another one; pages within it are page views. Every action is put under its site and
+the site task it served (`site`, `site_task`, or `"visit"` for only looking), and every task is one instance of a site
+task, `completed` only when that task's done-when signs show in the timeline, with `site`, `site_task`, `fulfillment`
+(which sign, or what's missing) and `visits`. Sites that were only visited are one browsing entry each.
+Without a model, `app/js/sites.js` reads a rough profile from the page's buttons and matches actions to it by verb.
+
 When timeline lines start with a line number (`L7 [+3] Clicked …`), each task also returns `lines`: the line numbers
 of the actions that made it (the extension's dev mode highlights them). It needs a signed-in person. Any recorder can use it, not only
 the extension. Velocity from these tasks is computed by `app/js/arbitrary.js` (rules at the top of that file).

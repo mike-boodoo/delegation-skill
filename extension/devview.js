@@ -11,6 +11,7 @@ import * as dev from './lib/devstore.js';
 import { CATEGORY_LABEL } from './shared/arbitrary.js';
 import { downloadSkill } from './lib/skill.js';
 import { figurative, liveActions } from './shared/actions.js';
+import { siteStats, hostsOf } from './shared/sites.js';
 
 const WHO = { ai: 'done by an agent', assisted: 'with an agent' };
 
@@ -26,7 +27,7 @@ const send = (m) => chrome.runtime.sendMessage(m);
 const strip = (line) => line.replace(/^\[\+\d+\]\s*/, '');
 
 export function mountDev(root, { wide = false, onBack } = {}) {
-  const ui = { status: null, sessions: [], open: null, onlyTasks: false, raw: false, timer: null, frames: {} };
+  const ui = { status: null, sessions: [], open: null, onlyTasks: false, raw: false, bySite: true, timer: null, frames: {} };
   root.classList.add('dev', wide ? 'dev-wide' : 'dev-narrow');
   root.innerHTML = `
     <div class="dev-head">
@@ -39,6 +40,7 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     <h3 class="dev-h">Sessions sorted into tasks</h3>
     <div class="row">
       <label class="small check"><input type="checkbox" data-d="only" /> Only what made tasks</label>
+      <label class="small check" title="Each site, its visits, what it is for, and which of its tasks each action served"><input type="checkbox" data-d="site" checked /> By site</label>
       <label class="small check" title="What was literally clicked and typed, instead of what it meant"><input type="checkbox" data-d="raw" /> Raw lines</label>
     </div>
     <div class="dev-sessions"></div>`;
@@ -46,6 +48,10 @@ export function mountDev(root, { wide = false, onBack } = {}) {
   root.querySelector('[data-d=full]')?.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('dev.html') }));
   root.querySelector('[data-d=only]').onchange = (e) => {
     ui.onlyTasks = e.target.checked;
+    renderSessions();
+  };
+  root.querySelector('[data-d=site]').onchange = (e) => {
+    ui.bySite = e.target.checked;
     renderSessions();
   };
   root.querySelector('[data-d=raw]').onchange = (e) => {
@@ -157,7 +163,7 @@ export function mountDev(root, { wide = false, onBack } = {}) {
       return `<div class="card dev-session ${open ? 'open' : ''}" data-s="${esc(sess.id)}">
         <button class="dev-sum" data-open="${esc(sess.id)}">
           <b>${esc(short.format(sess.start))}–${esc(clock.format(sess.last))}</b>
-          <span class="muted small">${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${inTasks} of ${acts.length} actions (${pct}%) in tasks${sess.derived_by === 'local' ? ' · sorted without a model' : ''}</span>
+          <span class="muted small">${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${inTasks} of ${acts.length} actions (${pct}%) in tasks · ${(sess.sites || []).length || siteStats({ lines: sess.lines }).length} sites, ${(sess.sites?.length ? sess.sites : siteStats({ lines: sess.lines })).reduce((n, x) => n + (x.visits || 0) + (x.agent_visits || 0), 0)} visits${sess.derived_by === 'local' ? ' · sorted without a model' : ''}</span>
         </button>
         ${open ? sessionBody(sess, map, tasks) : ''}
       </div>`;
@@ -176,7 +182,8 @@ export function mountDev(root, { wide = false, onBack } = {}) {
         <span><b>${esc(t.title)}</b><span class="muted small"> · ${esc(CATEGORY_LABEL[t.category] || t.category)} · ${t.completed ? 'finished' : 'not finished'}${WHO[t.method] ? ` · ${WHO[t.method]}` : ''} · ${t.lines.length} action${t.lines.length === 1 ? '' : 's'}</span>
         ${t.lines.length ? `<button class="btn btn-sm btn-ghost skill-btn" data-skill="${n}" title="Download a SKILL.md that teaches Claude to do this again">Make a skill</button>` : ''}</span></li>`).join('')
       + `<li class="leg"><span class="sw arb">–</span><span class="muted small">Arbitrary: actions that weren’t part of a task${browsing.length ? ` (incl. browsing: ${esc(browsing.map((b) => b.title).join('; '))})` : ''}</span></li>`;
-    // What it meant (default): each action takes the task most of its lines belong to.
+    if (!ui.raw && ui.bySite) return bySite(sess, map, tasks);
+    // What it meant: each action takes the task most of its lines belong to.
     if (!ui.raw) {
       const acts = sess.actions?.length ? sess.actions : figurative(sess.lines);
       const items = acts.map((a) => {
@@ -202,6 +209,68 @@ export function mountDev(root, { wide = false, onBack } = {}) {
         <span class="tag">${n == null ? '' : n + 1}</span><span>${esc(strip(l))}</span></li>`;
     }).join('');
     return pairOf(legend, lines);
+  }
+
+  // By site: each site with its visits and what it is for; under each of its tasks, the tasks derived from it and the
+  // actions that served it.
+  function bySite(sess, map, tasks) {
+    const acts = sess.actions?.length ? sess.actions : figurative(sess.lines);
+    const hostAt = hostsOf(sess.lines);
+    const sites = sess.sites?.length ? sess.sites : siteStats({ lines: sess.lines }).map((x) => ({ ...x, profile: null }));
+    const taskN = (t) => tasks.indexOf(t);
+    const actItem = (a) => {
+      const votes = {};
+      a.lines.forEach((i) => map.has(i) && (votes[map.get(i)] = (votes[map.get(i)] || 0) + 1));
+      const top = Object.entries(votes).sort((x, y) => y[1] - x[1])[0];
+      const n = top ? +top[0] : null;
+      const first = a.lines[0] ?? 0;
+      const c = n == null ? OTHER : COLORS[n % COLORS.length];
+      return `<li class="${n == null ? 'arb' : 'in-task'}${a.agent ? ' agent' : ''}" data-line="${first}" data-task="${n ?? ''}" style="--c:${c}" title="${esc(a.lines.map((i) => strip(sess.lines[i] || '')).join('\n'))}">
+        <time>${sess.times[a.lines.at(-1) ?? first] ? esc(clock.format(sess.times[a.lines.at(-1) ?? first])) : ''}</time>
+        <span class="tag">${n == null ? '' : n + 1}</span><span>${esc(a.text)}</span></li>`;
+    };
+    const siteOf = (a) => a.site || hostAt[a.lines.at(-1)] || hostAt[a.lines[0]] || '';
+    const mins = (sec) => (sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} s`);
+    const cards = sites.map((st) => {
+      const p = st.profile;
+      const mine = acts.filter((a) => siteOf(a) === st.host);
+      const derived = sess.tasks.filter((t) => (t.site || t.sites?.[0]) === st.host);
+      const ids = [...(p?.tasks || []).map((t) => t.id)];
+      for (const a of mine) if (a.site_task && !ids.includes(a.site_task) && a.site_task !== 'visit') ids.push(a.site_task);
+      for (const t of derived) if (t.site_task && !ids.includes(t.site_task) && t.site_task !== 'visit') ids.push(t.site_task);
+      ids.push('visit');
+      const rows = ids.map((id) => {
+        const def = p?.tasks?.find((t) => t.id === id);
+        const these = mine.filter((a) => (a.site_task || 'other') === id);
+        const made = derived.filter((t) => (t.site_task || (t.kind === 'task' ? 'other' : 'visit')) === id);
+        if (!these.length && !made.length) return '';
+        const done = made.some((t) => t.completed);
+        const name = def?.name || (id === 'visit' ? `Visiting${p?.browse ? `: ${p.browse}` : ''}` : id === 'other' ? 'Other work' : id.replace(/-/g, ' '));
+        if (ui.onlyTasks && id === 'visit') return '';
+        return `<li class="st ${done ? 'done' : made.some((t) => t.kind === 'task') ? 'tried' : ''}">
+          <div class="st-head"><span class="mark">${done ? '✓' : made.some((t) => t.kind === 'task') ? '◐' : '·'}</span><b>${esc(name)}</b>${def?.done_when ? `<span class="muted small"> · done when ${esc(def.done_when)}</span>` : ''}</div>
+          ${made.filter((t) => t.kind === 'task').map((t) => `<div class="st-task"><span class="sw" style="--c:${COLORS[taskN(t) % COLORS.length]}">${taskN(t) + 1}</span>
+            <span><b>${esc(t.title)}</b><span class="muted small"> · ${t.completed ? 'fulfilled' : 'not fulfilled'}${t.fulfillment ? ` (${esc(t.fulfillment)})` : ''}${t.estimate_min ? ` · ~${t.estimate_min} min of work` : ''}${WHO[t.method] ? ` · ${WHO[t.method]}` : ''}</span>
+            ${t.lines.length ? `<button class="btn btn-sm btn-ghost skill-btn" data-skill="${taskN(t)}" title="Download a SKILL.md that teaches Claude to do this again">Make a skill</button>` : ''}</span></div>`).join('')}
+          ${these.length ? `<ol class="tx">${these.map(actItem).join('')}</ol>` : ''}
+        </li>`;
+      }).join('');
+      const unused = (p?.tasks || []).filter((t) => !mine.some((a) => a.site_task === t.id) && !derived.some((d) => d.site_task === t.id));
+      return `<div class="site-card">
+        <div class="site-head"><b>${esc(p?.name || st.title || st.host)}</b><span class="muted small">${p?.kind ? `${esc(p.kind)} · ` : ''}${esc(st.host)}${p?.local ? ' · read without the model' : p ? '' : ' · not analyzed yet'}</span></div>
+        <div class="site-stats small"><span><b>${st.visits || 0}</b> visit${st.visits === 1 ? '' : 's'}${st.agent_visits ? ` + <b>${st.agent_visits}</b> by an agent` : ''}</span>${st.pages ? `<span>${st.pages} page${st.pages === 1 ? '' : 's'}</span>` : ''}${st.seconds ? `<span>${mins(st.seconds)} you</span>` : ''}${st.agent_seconds ? `<span>${mins(st.agent_seconds)} agent</span>` : ''}<span>${derived.filter((t) => t.kind === 'task' && t.completed).length} of ${derived.filter((t) => t.kind === 'task').length} tasks fulfilled</span></div>
+        ${p?.purpose ? `<p class="muted small">${esc(p.purpose)}</p>` : ''}
+        <ul class="site-tasks">${rows}</ul>
+        ${unused.length ? `<p class="muted small">Its other tasks: ${esc(unused.map((t) => t.name).join(', '))}</p>` : ''}
+      </div>`;
+    }).join('');
+    return `<div class="dev-pair">
+        <div>
+          <div class="dev-stage" data-stage><div class="stage-empty">Loading pictures…</div></div>
+          <div class="film" data-film></div>
+        </div>
+        <div class="sites">${cards || '<p class="muted small">No sites in this session.</p>'}</div>
+      </div>`;
   }
 
   function pairOf(legend, lines) {
@@ -283,8 +352,8 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     }));
     // Hovering a task in the legend picks out its lines.
     el.querySelectorAll('.leg[data-task]').forEach((lg) => {
-      lg.onmouseenter = () => el.querySelector('.tx').classList.add('focus') || el.querySelectorAll('.tx li').forEach((x) => x.classList.toggle('hi', x.dataset.task !== '' && +x.dataset.task === +lg.dataset.task));
-      lg.onmouseleave = () => el.querySelector('.tx').classList.remove('focus');
+      lg.onmouseenter = () => el.querySelector('.tx')?.classList.add('focus') || el.querySelectorAll('.tx li').forEach((x) => x.classList.toggle('hi', x.dataset.task !== '' && +x.dataset.task === +lg.dataset.task));
+      lg.onmouseleave = () => el.querySelector('.tx')?.classList.remove('focus');
     });
     show(frames[0], 0);
   }

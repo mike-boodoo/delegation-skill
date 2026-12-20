@@ -706,6 +706,9 @@ async function sync({ days, quiet } = {}) {
             started_at: new Date(from).toISOString(),
             ended_at: new Date(to).toISOString(),
             derived_by: short(`${by} · ${ses.agent}`, 80),
+            site: repoName,
+            site_task: t.site_task ? String(t.site_task).slice(0, 40) : t.kind === 'browsing' ? 'visit' : 'change',
+            fulfillment: t.fulfillment ? short(t.fulfillment, 290) : null,
             removed: false,
           };
         });

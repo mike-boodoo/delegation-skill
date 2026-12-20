@@ -3,7 +3,7 @@
 // tasks recorded on their other browsers, and their delegated velocity next to it.
 
 import * as A from './lib/api.js';
-import { arbitraryMetrics, creditMinutes, counts, CATEGORY_LABEL } from './shared/arbitrary.js';
+import { arbitraryMetrics, creditMinutes, counts, CATEGORY_LABEL, siteSummary } from './shared/arbitrary.js';
 import { computeMetrics } from './shared/metrics.js';
 import * as dev from './lib/devstore.js';
 import { downloadSkill } from './lib/skill.js';
@@ -51,7 +51,7 @@ async function load() {
   render();
 }
 
-function render() {
+async function render() {
   const m = arbitraryMetrics(state.tasks);
   $('#who').textContent = state.me ? `${state.me.display_name}’s velocity` : 'Your velocity';
   $('#who-sub').textContent = state.me
@@ -72,6 +72,7 @@ function render() {
   ].join('');
   renderChart(m.weekly);
   renderCats(m.categories);
+  await renderSites();
   renderTasks();
   renderExclude();
 }
@@ -160,6 +161,21 @@ $('#table-toggle').onclick = (e) => {
   e.target.setAttribute('aria-pressed', String(state.table));
   render();
 };
+
+// Each site: visits, the tasks fulfilled there out of those attempted, credited time, and which of the site's own tasks
+// they were (from its analysis, kept in this browser).
+async function renderSites() {
+  const rows = siteSummary(state.tasks).slice(0, 15);
+  const { siteProfiles = {} } = await chrome.storage.local.get('siteProfiles');
+  $('#sites').innerHTML = rows.length
+    ? `<table class="data"><thead><tr><th>Site</th><th>Visits</th><th>Tasks fulfilled</th><th>Credited</th><th>Its tasks done</th></tr></thead><tbody>${rows.map((r) => {
+      const p = siteProfiles[r.site]?.profile;
+      const name = (id) => p?.tasks?.find((t) => t.id === id)?.name || id.replace(/-/g, ' ');
+      return `<tr><td><b>${esc(p?.name || r.site)}</b><div class="muted small">${esc(p?.kind || r.site)}</div></td><td>${r.visits}</td><td>${r.fulfilled} of ${r.tasks}</td><td>${hrs(r.minutes / 60)}</td>
+        <td class="small">${Object.entries(r.byTask).map(([id, n]) => `${esc(name(id))} ${n.fulfilled}/${n.attempted}`).join(' · ') || '<span class="muted">only visits</span>'}</td></tr>`;
+    }).join('')}</tbody></table>`
+    : '<p class="muted small">No sites yet.</p>';
+}
 
 function renderCats(cats) {
   const shown = cats.filter((c) => c.hours > 0 || c.activeHours > 0).slice(0, 8);

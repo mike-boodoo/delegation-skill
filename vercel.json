@@ -25,6 +25,10 @@
       "destination": "/clients/agent-connector/delegation-agent.mjs"
     },
     {
+      "source": "/api/site",
+      "destination": "/api/portable?op=site"
+    },
+    {
       "source": "/api/narrate",
       "destination": "/api/portable?op=narrate"
     },
