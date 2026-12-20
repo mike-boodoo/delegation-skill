@@ -69,7 +69,9 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export function localProfile(host, page = {}) {
   const title = String(page.title || '');
   const parts = title.split(/\s+[-|·–—]\s+/).map((x) => x.trim()).filter(Boolean);
-  const name = (parts.length > 1 ? parts.at(-1) : '') || host.replace(/^www\./, '').split('.').slice(-2, -1)[0] || host;
+  const bare = host.replace(/^www\./, '').replace(/:\d+$/, '');
+  const domain = /^[\d.]+$|^localhost$/.test(bare) ? '' : bare.split('.').slice(-2, -1)[0];
+  const name = (parts.length > 1 ? parts.at(-1) : '') || domain || parts[0] || host;
   const tasks = [];
   for (const line of String(page.outline || '').split('\n')) {
     const m = /^(button|link|menuitem|tab)\s+"(.+)"$/.exec(line.trim());
