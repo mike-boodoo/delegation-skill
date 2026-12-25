@@ -10,6 +10,7 @@
 //
 //   node delegation-agent.mjs init [--site URL] [--days 14]   sign in with a code, set up the agents found, read past days
 //   node delegation-agent.mjs status | sync [--days N] | pause | resume | exclude <folder> | prompts on|off
+//   node delegation-agent.mjs export [--days 14] [--out timelines.jsonl]   timelines for ml/derive, kept on this computer
 //   node delegation-agent.mjs uninstall | logout
 //   node delegation-agent.mjs mcp     (run by the agents)       node delegation-agent.mjs hook   (run by Claude Code)
 //
@@ -622,6 +623,48 @@ function takeLock() {
   }
 }
 
+// One stretch as the timeline lines the site's model reads (and ml/derive trains on): a header, then one line
+// per event with the minute it happened, the agent's lines marked, and commits made meanwhile added from git.
+function stretchLines(ses, st, repo, repoName) {
+  const told = new Set(st.events.map((e) => /^Committed "(.*)"/.exec(e.line)?.[1]).filter(Boolean));
+  const evs = [...st.events, ...commitsIn(repo, st.start, st.last).filter((c) => !told.has(/^Committed "(.*)"/.exec(c.line)?.[1]))].sort((a, b) => a.t - b.t);
+  const end = Math.max(st.last, evs.at(-1).t);
+  const minutes = Math.max(1, Math.ceil((end - st.start) / 60e3));
+  const lines = [`[+0] Session of ${ses.agent} in ${repoName || 'a folder'}${repo ? ' (git repository)' : ''}`];
+  for (const e of evs) lines.push(`[+${Math.floor((e.t - st.start) / 60e3)}] ${e.who === 'agent' ? '[Agent] ' : ''}${e.line}`);
+  return { evs, end, minutes, lines };
+}
+
+// Timelines for training a deriver (ml/derive), written to a local file. Nothing is sent and no sign-in is
+// needed; the same redaction, excluded folders and prompt setting apply as for sync.
+function exportTimelines({ days = 14, out }) {
+  const s = load();
+  const since = Date.now() - days * 86400e3;
+  const sessions = [
+    ...claudeFiles(since).map((f) => () => readClaude(f, s.prompts !== false)),
+    ...codexFiles(since).map((f) => () => readCodex(f, s.prompts !== false)),
+  ].map((read) => {
+    try {
+      return read();
+    } catch {
+      return null;
+    }
+  }).filter(Boolean);
+  const rows = [];
+  for (const ses of sessions) {
+    if (excludedPath(ses.cwd, s.exclude || [])) continue;
+    const repo = repoOf(ses.cwd);
+    const repoName = repo ? path.basename(repo) : ses.cwd ? path.basename(ses.cwd) : null;
+    for (const st of stretches(ses.events.filter((e) => e.t >= since))) {
+      if (!st.events.some((e) => e.who === 'agent')) continue;
+      const { minutes, lines } = stretchLines(ses, st, repo, repoName);
+      rows.push({ id: `${ses.id}:${st.start}`, source: 'coding', agent: ses.agent, repo: repoName, minutes, lines, tasks: [], label: 'unlabeled' });
+    }
+  }
+  fs.writeFileSync(out, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), { mode: 0o600 });
+  return rows.length;
+}
+
 async function sync({ days, quiet } = {}) {
   const s = load();
   if (!s.session) throw fail(401, 'Not signed in: run init');
@@ -657,12 +700,7 @@ async function sync({ days, quiet } = {}) {
           s.done[key] = Date.now();
           continue;
         }
-        const told = new Set(st.events.map((e) => /^Committed "(.*)"/.exec(e.line)?.[1]).filter(Boolean));
-        const evs = [...st.events, ...commitsIn(repo, st.start, st.last).filter((c) => !told.has(/^Committed "(.*)"/.exec(c.line)?.[1]))].sort((a, b) => a.t - b.t);
-        const end = Math.max(st.last, evs.at(-1).t);
-        const minutes = Math.max(1, Math.ceil((end - st.start) / 60e3));
-        const lines = [`[+0] Session of ${ses.agent} in ${repoName || 'a folder'}${repo ? ' (git repository)' : ''}`];
-        for (const e of evs) lines.push(`[+${Math.floor((e.t - st.start) / 60e3)}] ${e.who === 'agent' ? '[Agent] ' : ''}${e.line}`);
+        const { evs, end, minutes, lines } = stretchLines(ses, st, repo, repoName);
         let timeline = lines.map((l, i) => `L${i} ${l}`).join('\n');
         if (timeline.length > MAX_TIMELINE) timeline = `${timeline.slice(0, MAX_TIMELINE / 2)}\n…\n${timeline.slice(-MAX_TIMELINE / 2)}`;
         let tasks;
@@ -883,6 +921,11 @@ async function main() {
     if (!args.includes('--quiet')) say(r.paused ? 'Paused: nothing read.' : r.busy ? 'Another sync is running.' : `${r.tasks} tasks recorded.`);
     return;
   }
+  if (cmd === 'export') {
+    const out = path.resolve(opt('out') || 'timelines.jsonl');
+    const n = exportTimelines({ days: Number(opt('days') ?? 14), out });
+    return say(`${n} stretches written to ${out} (nothing was sent). Label them with ml/derive/convert.py.`);
+  }
   if (cmd === 'status') {
     say(`Site: ${s.site}\nSigned in: ${s.session ? s.session.user?.email || 'yes' : 'no'}\nRecording: ${s.paused ? 'paused' : 'on'}; prompts sent: ${s.prompts === false ? 'length only' : 'first 200 characters'}\nExcluded folders: ${(s.exclude || []).join(', ') || 'none'}\nStretches read: ${Object.keys(s.done || {}).length}; last read ${s.lastSync ? new Date(s.lastSync).toLocaleString() : 'never'}`);
     return;
@@ -912,7 +955,7 @@ async function main() {
     save(s);
     return say('Signed out on this computer.');
   }
-  say(`Delegation Skill connector for coding agents ${VERSION}\n\n  init [--site URL] [--days 14]   sign in, set up your agents, read recent sessions\n  status | sync [--days N] | pause | resume | exclude [folder] | prompts on|off\n  uninstall | logout\n  mcp | hook                       run by your agents`);
+  say(`Delegation Skill connector for coding agents ${VERSION}\n\n  init [--site URL] [--days 14]   sign in, set up your agents, read recent sessions\n  status | sync [--days N] | pause | resume | exclude [folder] | prompts on|off\n  export [--days 14] [--out FILE]   write timelines for training (ml/derive), send nothing\n  uninstall | logout\n  mcp | hook                       run by your agents`);
 }
 
 main().catch((e) => {

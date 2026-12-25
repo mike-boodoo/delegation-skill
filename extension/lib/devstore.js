@@ -1,10 +1,11 @@
 // Dev mode's storage, in this browser only (IndexedDB, shared by the background worker and the extension's pages):
 //   frames    pictures of the tab taken while recording, { segId, t, data }
 //   sessions  a finished session: its transcript, line times, and which lines made which task
-// Nothing here is sent anywhere. Kept: the last KEEP_SESSIONS sessions.
+// Nothing here is sent anywhere. Kept: the last KEEP_SESSIONS sessions, and up to KEEP_CONFIRMED a person confirmed.
 
 const DB = 'dev';
 const KEEP_SESSIONS = 8;
+const KEEP_CONFIRMED = 500;
 let dbp = null;
 
 function db() {
@@ -70,13 +71,29 @@ export async function saveSession(s) {
   tx.objectStore('sessions').put(s);
   await done(tx);
   const all = await sessions();
-  for (const old of all.slice(KEEP_SESSIONS)) await removeSession(old.id);
+  // Sessions a person confirmed are training labels (devview's "These tasks are right"): kept longer, without pictures.
+  for (const old of all.filter((x) => !x.corrected).slice(KEEP_SESSIONS)) await removeSession(old.id);
+  for (const old of all.filter((x) => x.corrected).slice(KEEP_CONFIRMED)) await removeSession(old.id);
+  for (const old of all.slice(KEEP_SESSIONS).filter((x) => x.corrected)) await removeFrames(old.id);
 }
 
 export async function sessions() {
   const tx = (await db()).transaction('sessions');
   const all = await result(tx.objectStore('sessions').getAll());
   return all.sort((a, b) => b.start - a.start);
+}
+
+async function removeFrames(segId) {
+  const tx = (await db()).transaction('frames', 'readwrite');
+  const store = tx.objectStore('frames');
+  store.index('segId').openKeyCursor(IDBKeyRange.only(segId)).onsuccess = (e) => {
+    const c = e.target.result;
+    if (c) {
+      store.delete(c.primaryKey);
+      c.continue();
+    }
+  };
+  return done(tx);
 }
 
 export async function removeSession(id) {

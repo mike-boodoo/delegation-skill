@@ -64,4 +64,11 @@ node ~/.delegation/delegation-agent.mjs pause
 node ~/.delegation/delegation-agent.mjs uninstall
 ```
 
+To train or test a task deriver on your own sessions (`ml/derive`), `export` writes the same timelines `sync` would
+send to a local file instead. It sends nothing and needs no sign-in:
+
+```bash
+node ~/.delegation/delegation-agent.mjs export --days 30 --out timelines.jsonl
+```
+
 Settings with a fixed path to `node`: after changing Node versions, run `init` again.

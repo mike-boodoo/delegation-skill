@@ -1,5 +1,8 @@
 # Judge evaluation and fine-tuning
 
+This page is about the judge (is a delegated task done?). Learning to **derive** tasks from arbitrary recorded
+actions (`/api/derive`, dev mode, the coding-agent connector) is in [`derive/`](derive/README.md).
+
 The app's judge decides "is this task done?" from screenshots. Every task a person reviews becomes a
 labeled example, so the judge can be measured and improved on real work:
 

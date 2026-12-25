@@ -26,3 +26,4 @@ node_modules/
 ml/data/
 ml/adapter/
 *.jsonl
+ml/derive/out/

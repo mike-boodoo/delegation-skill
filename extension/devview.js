@@ -42,6 +42,8 @@ export function mountDev(root, { wide = false, onBack } = {}) {
       <label class="small check"><input type="checkbox" data-d="only" /> Only what made tasks</label>
       <label class="small check" title="Each site, its visits, what it is for, and which of its tasks each action served"><input type="checkbox" data-d="site" checked /> By site</label>
       <label class="small check" title="What was literally clicked and typed, instead of what it meant"><input type="checkbox" data-d="raw" /> Raw lines</label>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" data-d="export" title="Download these sessions (lines and the tasks they made, no pictures) as training data for ml/derive">Export for training</button>
     </div>
     <div class="dev-sessions"></div>`;
   root.querySelector('[data-d=back]')?.addEventListener('click', () => onBack());
@@ -54,6 +56,7 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     ui.bySite = e.target.checked;
     renderSessions();
   };
+  root.querySelector('[data-d=export]').onclick = () => exportTraining();
   root.querySelector('[data-d=raw]').onchange = (e) => {
     ui.raw = e.target.checked;
     renderSessions();
@@ -140,6 +143,21 @@ export function mountDev(root, { wide = false, onBack } = {}) {
     renderSessions();
   }
 
+  // Sessions as training data for ml/derive (convert.py devmode): lines and the tasks they made, no pictures.
+  // Sessions marked "These tasks are right" become gold labels; the rest are the model's answers (silver).
+  async function exportTraining() {
+    const all = await dev.sessions().catch(() => []);
+    const rows = all.map((x) => JSON.stringify({
+      id: x.id, start: x.start, last: x.last, lines: x.lines, times: x.times, derived_by: x.derived_by, corrected: Boolean(x.corrected),
+      tasks: (x.tasks || []).map((t) => ({ title: t.title, kind: t.kind, completed: t.completed, category: t.category, estimate_min: t.estimate_min, method: t.method, site: t.site, site_task: t.site_task, lines: t.lines })),
+    }));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([rows.join('\n') + '\n'], { type: 'application/x-ndjson' }));
+    a.download = `dev-sessions-${new Date().toISOString().slice(0, 10)}.jsonl`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   // line index -> task number (1-based, tasks only); browsing and unclaimed lines are arbitrary.
   function lineMap(sess) {
     const map = new Map();
@@ -165,12 +183,18 @@ export function mountDev(root, { wide = false, onBack } = {}) {
           <b>${esc(short.format(sess.start))}–${esc(clock.format(sess.last))}</b>
           <span class="muted small">${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${inTasks} of ${acts.length} actions (${pct}%) in tasks · ${(sess.sites || []).length || siteStats({ lines: sess.lines }).length} sites, ${(sess.sites?.length ? sess.sites : siteStats({ lines: sess.lines })).reduce((n, x) => n + (x.visits || 0) + (x.agent_visits || 0), 0)} visits${sess.derived_by === 'local' ? ' · sorted without a model' : ''}</span>
         </button>
-        ${open ? sessionBody(sess, map, tasks) : ''}
+        ${open ? `<label class="small check dev-ok" title="Confirmed sessions are training labels a person checked (ml/derive)"><input type="checkbox" data-ok="${esc(sess.id)}" ${sess.corrected ? 'checked' : ''} /> These tasks are right</label>${sessionBody(sess, map, tasks)}` : ''}
       </div>`;
     }).join('');
     box.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => {
       ui.open = ui.open === b.dataset.open ? null : b.dataset.open;
       renderSessions();
+    }));
+    box.querySelectorAll('[data-ok]').forEach((c) => (c.onchange = async () => {
+      const sess = ui.sessions.find((x) => x.id === c.dataset.ok);
+      if (!sess) return;
+      sess.corrected = c.checked;
+      await dev.saveSession(sess).catch(() => {});
     }));
     const openEl = box.querySelector('.dev-session.open');
     if (openEl) bindSession(openEl, ui.sessions.find((x) => x.id === ui.open));
