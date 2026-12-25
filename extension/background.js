@@ -2,7 +2,10 @@
 //
 // Watching: while the person works on a task, every ~20 seconds it reads the tab they are in
 // (its text, recent clicks and typing, never private fields) and captures what it shows, and
-// sends both to the site (/api/observe). The site's model judges it with the same rule as the
+// sends both to the site (/api/observe). Work an AI agent does for them counts too: tabs a
+// debugger is attached to (how Claude in Chrome drives a tab; needs the optional "debugger"
+// permission) are read as well, even in the background, and actions there or in any tab the
+// person couldn't have acted in are marked [Agent], so the task records who did it. The site's model judges it with the same rule as the
 // app's built-in browser; when it sees the task done, the task goes to the delegator for review.
 // Nothing is read or captured unless a task is being watched or the person turned recording on.
 //
@@ -119,6 +122,16 @@ async function countAgent(n) {
 const methodOf = (w) => (w.ai > 0 ? (w.person > 0 ? 'ai_assisted' : 'ai') : 'manual');
 const broadcast = (msg) => chrome.runtime.sendMessage(msg).catch(() => {});
 
+// An activity line ("10:02:03 AM Clicked …") by an agent: [AI] (this extension's) stays; [bg] (a page the person
+// wasn't in front of) and every line from a tab an agent drives become [Agent], after the time.
+function markAgent(e, agentTab) {
+  if (e.includes('[AI]') || e.includes('[Agent]')) return e;
+  if (e.includes('[bg] ')) return e.replace('[bg] ', '[Agent] ');
+  if (!agentTab) return e;
+  const m = /^([\d:.]+(?:\s?[APap]\.?[Mm]\.?)?) /.exec(e);
+  return m ? `${m[1]} [Agent] ${e.slice(m[0].length)}` : `[Agent] ${e}`;
+}
+
 let busy = false;
 async function tick({ force = false } = {}) {
   if (busy) return;
@@ -127,8 +140,24 @@ async function tick({ force = false } = {}) {
   busy = true;
   try {
     const now = Date.now();
-    const tab = await activeTab();
-    const page = tab ? await read(tab.id, { drain: true }) : null;
+    // The tab in front, and every tab an agent is driving (Claude in Chrome works in its own tabs, often in the
+    // background). Lines from an agent's tab, or from a page that wasn't in front ([bg]), are the agent's.
+    const front = await activeTab();
+    const driven = await rec.drivenTabs();
+    const tabs = [front, ...(driven.size ? (await chrome.tabs.query({})).filter((t) => driven.has(t.id) && t.id !== front?.id) : [])].filter(Boolean);
+    const reads = [];
+    for (const t of tabs) {
+      const p = await read(t.id, { drain: true });
+      if (!p) continue;
+      const agentTab = driven.has(t.id);
+      p.events = p.events.map((e) => markAgent(e, agentTab));
+      reads.push({ tab: t, page: p, agentTab });
+    }
+    // Judge the page where the work happened: the front tab, unless only an agent's tab changed since last time.
+    const active = reads.filter((x) => x.page.events.length);
+    const pick = reads.find((x) => x.tab.id === front?.id && (x.page.events.length || !active.length)) || active.sort((a, b) => b.page.events.length - a.page.events.length)[0] || reads[0];
+    const tab = pick?.tab || null;
+    const page = pick ? { ...pick.page, events: reads.flatMap((x) => (x === pick ? x.page.events : x.page.events.map((e) => `${e} (in “${(x.page.title || '').slice(0, 40)}”)`))) } : null;
     // Active time: the computer was in use since the last check.
     const state = await chrome.idle.queryState(60).catch(() => 'active');
     const gap = Math.min(120, Math.round((now - w.lastAt) / 1000));
@@ -140,8 +169,9 @@ async function tick({ force = false } = {}) {
       return broadcast({ type: 'watch', watch: w });
     }
     w.pending.push(...page.events);
-    w.ai += page.events.filter((e) => e.includes('[AI]')).length;
-    w.person += page.events.filter((e) => !e.includes('[AI]') && !/ Opened /.test(e)).length;
+    const byAgent = (e) => e.includes('[AI]') || e.includes('[Agent]');
+    w.ai += page.events.filter(byAgent).length;
+    w.person += page.events.filter((e) => !byAgent(e) && !/ Opened /.test(e)).length;
     w.pending = w.pending.slice(-60);
     const changed = w.pending.length > 0 || page.text !== w.lastText;
     const confirming = w.streak > 0;
@@ -151,7 +181,7 @@ async function tick({ force = false } = {}) {
     const text = [
       `Title: ${page.title || '(none)'}`,
       `Address: ${page.url}`,
-      w.pending.length ? `Recent activity (oldest first; lines marked [AI] were done by the person's AI agent, the rest by the person):\n${w.pending.join('\n')}` : 'Recent activity: none',
+      w.pending.length ? `Recent activity (oldest first; lines marked [AI] were done by this extension's AI agent, [Agent] by another AI agent working for the person such as Claude in Chrome, the rest by the person):\n${w.pending.join('\n')}` : 'Recent activity: none',
       page.fields?.length ? `Form fields:\n${page.fields.join('\n')}` : '',
       `Visible page text:\n${page.text || '(empty)'}`,
     ].filter(Boolean).join('\n\n').slice(0, 12000);

@@ -704,7 +704,18 @@ function renderWork() {
     ${v?.activity ? `<p class="small">${esc(v.activity)}</p>` : ''}
     ${items.length ? `<ul class="checklist">${items.map((x, i) => `<li class="${met[i]?.met ? 'met' : ''}" title="${esc(met[i]?.evidence || '')}">${met[i]?.met ? '✓ ' : ''}${esc(x)}</li>`).join('')}</ul>` : ''}
     <p class="muted small">${Math.round((w.activeSeconds || 0) / 60)} min active${total ? ` · ${w.person || 0} actions by you, ${w.ai || 0} by AI` : ''}</p>
-    <div class="row"><button class="btn btn-sm" id="check-now">Check now</button><button class="btn btn-sm btn-ghost" id="stop-watch">Stop watching</button></div>`;
+    <div class="row"><button class="btn btn-sm" id="check-now">Check now</button><button class="btn btn-sm btn-ghost" id="stop-watch">Stop watching</button></div>
+    <p class="muted small" id="watch-agents"></p>`;
+  // Claude in Chrome works in its own tabs, often in the background: with the "debugger" permission (used only to
+  // list which tabs an agent drives) those tabs are watched too, and what Claude does there counts as done by AI.
+  chrome.permissions.contains({ permissions: ['debugger'] }).then((ok) => {
+    const note = $('#watch-agents');
+    if (!note) return;
+    note.innerHTML = ok ? 'Also watching tabs Claude in Chrome works in ✓'
+      : 'Having Claude in Chrome do it? <button class="btn btn-sm btn-ghost" id="watch-claude" title="Lets the watcher see which tabs Claude in Chrome (or another agent) is driving, even in the background">Watch Claude’s tabs too</button>';
+    const b = $('#watch-claude');
+    if (b) b.onclick = async () => (await chrome.permissions.request({ permissions: ['debugger'] }).catch(() => false)) && renderWork();
+  }).catch(() => {});
   $('#check-now').onclick = () => chrome.runtime.sendMessage({ type: 'watch-nudge', force: true });
   $('#stop-watch').onclick = async () => {
     await chrome.runtime.sendMessage({ type: 'watch-stop' });

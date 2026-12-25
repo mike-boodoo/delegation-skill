@@ -129,7 +129,7 @@ export async function refresh() {
 // Tabs a debugger is attached to: Claude in Chrome (and other agents) drive tabs this way. Only with the optional
 // "debugger" permission, and only to list targets: this extension never attaches.
 export const canSeeDebugger = () => chrome.permissions.contains({ permissions: ['debugger'] }).catch(() => false);
-async function drivenTabs() {
+export async function drivenTabs() {
   if (!chrome.debugger?.getTargets || !(await canSeeDebugger())) return new Set();
   try {
     return new Set((await chrome.debugger.getTargets()).filter((t) => t.attached && t.tabId != null && t.type === 'page').map((t) => t.tabId));
